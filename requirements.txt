@@ -1,0 +1,13 @@
+# Runtime dependencies -- pinned to versions verified for Python 3.8 (Linux) and 3.10+.
+# Keep this file ASCII-only: Python 3.8 pip on Windows cannot decode non-ASCII comments.
+fastapi==0.124.4
+uvicorn==0.33.0
+httpx==0.28.1
+pydantic==2.10.6
+Jinja2==3.1.6
+bcrypt==4.2.1
+# Both packages expose the module name `quickjs`. quickjs-ng has wheels for
+# Python 3.10+ (including local Windows 3.13); original quickjs has cp38
+# manylinux/win wheels for the Linux.
+quickjs==1.19.4; python_version < "3.10"
+quickjs-ng==0.18.0.2; python_version >= "3.10"

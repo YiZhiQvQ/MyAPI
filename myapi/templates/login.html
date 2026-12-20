@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="登录 {{ product_title }}，查看团队 API 用量、费用与预算执行情况">
+  <meta name="myapi-brand" content="{{ product_name }}">
+  <meta name="myapi-brand-default" content="{{ product_default_name }}">
+  <meta name="myapi-tagline" content="{{ product_tagline }}">
+  <meta name="myapi-owner-label" content="{{ product_owner_label }}">
+  <meta name="myapi-version" content="{{ product_version }}">
+  <title>登录 · {{ product_title }}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/base.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/css/login.css?v={{ asset_version }}">
+  <script type="module" src="/static/js/login.js?v={{ asset_version }}"></script>
+</head>
+<body class="login-body">
+  <div class="login-shell">
+    <!-- Brand panel (>= 960px): plain light surface, product summary only -->
+    <section class="login-brand" aria-label="{{ product_title }}">
+      <header class="login-brand-top">
+        <a class="login-logo" href="/login" aria-label="{{ product_title }}">
+          <span class="login-logo-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" width="36" height="36" role="img" aria-hidden="true">
+              <rect width="40" height="40" rx="9" fill="#3964fe"/>
+              <rect x="9.5" y="22" width="5" height="9" rx="2" fill="#ffffff"/>
+              <rect x="17.5" y="15" width="5" height="16" rx="2" fill="#ffffff"/>
+              <rect x="25.5" y="9" width="5" height="22" rx="2" fill="#ffffff"/>
+            </svg>
+          </span>
+          <span class="login-logo-text">
+            <span class="login-logo-name">{{ product_name }}</span>
+            <span class="login-logo-sub">{{ product_tagline }}</span>
+          </span>
+        </a>
+      </header>
+
+      <div class="login-hero">
+        <p class="login-kicker">{{ product_title }}</p>
+        <h1 class="login-headline">{{ product_name }} 员工用量<br>与预算管理</h1>
+        <p class="login-lead">查看团队 API 用量、费用与预算执行情况</p>
+
+        <ul class="login-points">
+          <li class="login-point">
+            <span class="point-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 9.8h17M8 3v4M16 3v4"/><path d="M8.5 14.5h7"/></svg>
+            </span>
+            <div class="point-text">
+              <span class="point-title">员工预算与今日消费</span>
+              <span class="point-desc">按员工查看每日预算、已用金额与剩余额度</span>
+            </div>
+          </li>
+          <li class="login-point">
+            <span class="point-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5h17"/><rect x="4.5" y="12" width="3.7" height="7" rx="1.3"/><rect x="10.15" y="6.5" width="3.7" height="12.5" rx="1.3"/><rect x="15.8" y="9.5" width="3.7" height="9.5" rx="1.3"/></svg>
+            </span>
+            <div class="point-text">
+              <span class="point-title">多维用量趋势</span>
+              <span class="point-desc">按员工、渠道与模型拆分消费、调用与 Tokens</span>
+            </div>
+          </li>
+          <li class="login-point">
+            <span class="point-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 0 0-12 0c0 6-2.5 7-2.5 7h17S18 14.5 18 8.5Z"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0"/></svg>
+            </span>
+            <div class="point-text">
+              <span class="point-title">预算与渠道提醒</span>
+              <span class="point-desc">预算接近上限或渠道熔断时，在总览页集中显示</span>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <footer class="login-brand-foot">
+        <span>{{ product_version_label }}</span>
+        <span>{{ product_owner_label }}</span>
+      </footer>
+    </section>
+
+    <!-- Login form -->
+    <main class="login-main">
+      <div class="login-panel">
+        <div class="login-mobile-brand">
+          <span class="login-mobile-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
+              <rect width="40" height="40" rx="9" fill="#3964fe"/>
+              <rect x="9.5" y="22" width="5" height="9" rx="2" fill="#ffffff"/>
+              <rect x="17.5" y="15" width="5" height="16" rx="2" fill="#ffffff"/>
+              <rect x="25.5" y="9" width="5" height="22" rx="2" fill="#ffffff"/>
+            </svg>
+          </span>
+          <span class="login-mobile-name">{{ product_name }}<span>{{ product_tagline }}</span></span>
+        </div>
+
+        <div class="login-card">
+          <div class="login-card-head">
+            <h1 class="login-title">登录</h1>
+            <p class="login-desc">使用管理员账号登录 {{ product_title }}</p>
+          </div>
+
+          <div class="login-alert" id="login-error" role="alert" aria-live="assertive" hidden>
+            <span class="login-alert-icon" id="login-error-icon" aria-hidden="true"></span>
+            <span class="login-alert-text" id="login-error-text"></span>
+          </div>
+
+          <form class="login-form" id="login-form" method="post" action="/api/auth/login" novalidate>
+            <div class="login-field">
+              <label class="login-label" for="username">用户名</label>
+              <div class="login-input-wrap">
+                <span class="login-input-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20.2c.5-3.8 3.5-6.1 7.5-6.1s7 2.3 7.5 6.1"/></svg>
+                </span>
+                <input class="input login-input" id="username" name="username" type="text" placeholder="请输入管理员用户名" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="64" required autofocus aria-describedby="login-error">
+              </div>
+            </div>
+
+            <div class="login-field">
+              <label class="login-label" for="password">密码</label>
+              <div class="login-input-wrap">
+                <span class="login-input-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2.6"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
+                </span>
+                <input class="input login-input login-input-password" id="password" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" maxlength="128" required aria-describedby="login-error">
+                <button type="button" class="login-eye" id="toggle-password" aria-label="显示密码" aria-pressed="false" title="显示密码">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 12S6.2 5.4 12 5.4 21.4 12 21.4 12 17.8 18.6 12 18.6 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="3.1"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="btn login-submit" id="login-submit">
+              <span class="login-submit-spinner" aria-hidden="true"></span>
+              <span class="login-submit-label" id="login-submit-label">登录</span>
+              <span class="login-submit-arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h15"/><path d="m13.5 6 6 6-6 6"/></svg>
+              </span>
+            </button>
+          </form>
+
+        </div>
+
+        <div class="login-caption">
+          <span>{{ product_version_label }}</span>
+          <span class="caption-sep" aria-hidden="true">·</span>
+          <span>{{ product_tagline }}</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <noscript>
+    <div class="noscript-card">登录需要启用 JavaScript；请在浏览器设置中允许 JavaScript 后刷新页面</div>
+  </noscript>
+</body>
+</html>

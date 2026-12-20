@@ -1,0 +1,384 @@
+/* ==========================================================================
+   MyAPI Admin · admin-forms.css (v3 light · third-round forms)
+   Scoped additions for:
+     - Token expiry text field + picker panel   (.tok-expiry-*, .dt-*)
+     - Token model chips / select-all / legacy  (.tok-chip*, .tok-models-*)
+     - Settings billing simplification banner   (.set-billing-*)
+   Loaded statically in index.html; does not depend on admin.css changes.
+   No gradients, glows, dark surfaces or external resources.
+   ========================================================================== */
+
+/* ==========================================================================
+   1. Token expiry field + picker panel
+   ========================================================================== */
+.tok-expiry-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+.tok-expiry-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.tok-expiry-input::placeholder { color: var(--text-4); }
+.tok-expiry-btn {
+  flex: none;
+  height: 38px;
+  padding: 0 11px;
+  gap: 5px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.tok-expiry-btn .icon { color: var(--text-3); }
+.tok-expiry-btn[aria-expanded="true"] {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue-2);
+}
+.tok-expiry-btn[aria-expanded="true"] .icon { color: var(--blue); }
+.tok-expiry-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* In-flow picker panel (inside the modal card, so focus trap / Esc / 390 all stay safe) */
+.dt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 2px;
+  padding: 11px 12px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fbfbfc;
+}
+.dt-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.dt-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.dt-panel-title .icon { color: var(--blue); flex: none; }
+.dt-panel-tz { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.dt-panel-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.dt-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11.5px; color: var(--text-3); }
+.dt-field > span { line-height: 1.3; }
+.dt-date, .dt-time {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color-scheme: light;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.dt-date:hover, .dt-time:hover { border-color: #b9c1cf; }
+.dt-date:focus, .dt-time:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(57, 100, 254, 0.14);
+}
+.dt-date::-webkit-calendar-picker-indicator,
+.dt-time::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: pointer; }
+.dt-quick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dt-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 450;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.dt-quick-btn:hover { background: var(--card-3); border-color: #c5ccd8; color: var(--text); }
+.dt-quick-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.dt-quick-btn.is-picked { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-2); }
+.dt-quick-clear { color: var(--text-3); border-style: dashed; }
+.dt-quick-clear:hover { color: var(--text); border-style: solid; }
+.dt-preview {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid var(--line-soft);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.dt-preview.is-empty { color: var(--text-4); }
+.dt-preview::before { content: "已选："; color: var(--text-3); }
+.dt-preview.is-empty::before { content: ""; }
+.dt-error { margin: 0; padding: 0 1px; }
+.dt-error[hidden] { display: none; }
+.dt-panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dt-panel-actions .btn { height: 32px; padding: 0 12px; font-size: 12.5px; }
+.tok-expiry-field .field-hint { margin-top: 0; }
+
+/* ==========================================================================
+   2. Token model chips (enabled + legacy disabled) + select all / clear
+   ========================================================================== */
+.tok-models-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; min-width: 0; }
+.tok-models-box { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-radius: 8px; }
+.tok-models-box.is-invalid .tok-chips,
+.tok-models-box.is-invalid .tok-model-empty {
+  border-color: #e08077;
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.08);
+}
+.tok-models-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  min-height: 24px;
+}
+.tok-models-summary { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.tok-models-summary b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tok-models-actions { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.tok-models-actions .tok-mini {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--blue);
+  border-radius: 5px;
+  transition: background 0.14s, color 0.14s;
+}
+.tok-models-actions .tok-mini:hover:not(:disabled) { background: var(--blue-soft); color: var(--blue-2); text-decoration: none; }
+.tok-models-actions .tok-mini:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.tok-models-actions .tok-mini:disabled { opacity: 0.42; cursor: not-allowed; color: var(--text-3); }
+.tok-models-sep { color: var(--line-strong); font-size: 11px; user-select: none; }
+
+.tok-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #fbfbfc;
+}
+.tok-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 450;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+.tok-chip input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  margin: 0;
+}
+.tok-chip:hover { border-color: #b9c1cf; color: var(--text); }
+.tok-chip:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.tok-chip-check { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; color: transparent; flex: none; }
+.tok-chip-check .icon { width: 12px; height: 12px; stroke-width: 2.2; }
+.tok-chip.is-checked {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue-2);
+  font-weight: 500;
+}
+.tok-chip.is-checked .tok-chip-check { color: var(--blue); }
+.tok-chip.is-legacy {
+  border-color: var(--line);
+  background: var(--card-3);
+  color: var(--text-3);
+}
+.tok-chip.is-legacy.is-checked {
+  border-color: var(--line-strong);
+  background: #eef0f4;
+  color: var(--text-2);
+}
+.tok-chip.is-legacy .tok-chip-check { color: transparent; }
+.tok-chip.is-legacy.is-checked .tok-chip-check { color: var(--text-3); }
+.tok-chip.is-legacy:hover { border-color: #c5ccd8; color: var(--text-2); }
+.tok-chip-name { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.tok-chip-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #e3e6ec;
+  color: #5b6472;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+}
+.tok-model-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-strong);
+  background: #fbfbfc;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.tok-model-empty > .icon { flex: none; color: var(--text-3); }
+.tok-model-link { display: inline-flex; align-items: center; gap: 3px; padding: 0; font-size: 12.5px; }
+.tok-models-hint { margin-top: 0; }
+.tok-models-wrap[hidden] { display: none; }
+
+/* Switch inside admin form: use light base switch look with blue on state */
+.adm-switch-row .switch { flex: none; cursor: pointer; }
+.adm-switch-row .switch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+
+/* ==========================================================================
+   3. Settings — billing simplification
+   ========================================================================== */
+.set-billing-note {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex-wrap: wrap;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid #cfdcff;
+  background: var(--blue-soft, #eaf0ff);
+}
+.set-billing-note-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #dbe5ff;
+  color: var(--blue);
+}
+.set-billing-note-main { flex: 1 1 250px; min-width: 0; }
+.set-billing-note-title { font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.4; }
+.set-billing-note-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.set-billing-note-desc b { color: var(--blue-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.set-billing-note-link {
+  flex: none;
+  height: 32px;
+  padding: 0 11px;
+  gap: 4px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.set-billing-note-link:hover { text-decoration: none; }
+
+.set-billing-help {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfbfc;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.set-billing-help > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 8px;
+  transition: background 0.14s;
+}
+.set-billing-help > summary::-webkit-details-marker { display: none; }
+.set-billing-help > summary:hover { background: var(--card-3); }
+.set-billing-help > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.set-billing-help-caret { display: inline-flex; color: var(--text-3); transition: transform 0.15s var(--ease); flex: none; }
+.set-billing-help[open] .set-billing-help-caret { transform: rotate(90deg); }
+.set-billing-help-title { font-size: 12.5px; font-weight: 550; color: var(--text-2); white-space: nowrap; }
+.set-billing-help-hint { font-size: 11.5px; color: var(--text-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.set-billing-help-body { padding: 0 10px 10px; border-top: 1px solid var(--line-soft); padding-top: 9px; }
+.set-billing-help-body .adm-help-chips { margin: 0; }
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+@media (max-width: 640px) {
+  .tok-expiry-btn { height: 38px; padding: 0 9px; }
+  .dt-panel { padding: 10px 10px 11px; gap: 8px; }
+  .dt-panel-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .dt-date, .dt-time { height: 38px; padding: 0 7px; font-size: 12.5px; }
+  .dt-quick { gap: 5px; }
+  .dt-quick-btn { height: 32px; padding: 0 9px; }
+  .dt-panel-actions .btn { height: 34px; padding: 0 12px; }
+  .set-billing-note { align-items: flex-start; gap: 9px; padding: 10px; }
+  .set-billing-note-icon { width: 30px; height: 30px; }
+  .set-billing-note-main { flex-basis: calc(100% - 44px); }
+  .set-billing-note-link { margin-left: 39px; height: 34px; }
+  .set-billing-help-hint { display: none; }
+  .tok-chip-name { max-width: 150px; }
+  .tok-models-head { align-items: flex-start; }
+}
+
+@media (max-width: 380px) {
+  .dt-panel-fields { grid-template-columns: 1fr; }
+  .set-billing-note-link { margin-left: 0; width: 100%; justify-content: center; }
+}
+
+/* Reduced motion (base already disables transitions; keep explicit for clarity) */
+@media (prefers-reduced-motion: reduce) {
+  .set-billing-help-caret,
+  .dt-quick-btn,
+  .tok-chip,
+  .tok-expiry-btn { transition: none !important; }
+}

@@ -1,0 +1,59 @@
+# Keep the build context small and never bake secrets or local data into images.
+.git
+.gitignore
+.github
+.venv
+venv
+env
+__pycache__
+**/__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.benchmarks
+.coverage
+htmlcov
+.mypy_cache
+.ruff_cache
+.tmp
+dist
+node_modules
+
+# Secrets / local configuration (compose passes .env at runtime via env_file)
+.env
+.env.*
+!.env.example
+
+# Local databases, demo data, backups and logs — must never be copied into the image
+demo
+data
+backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+*.tar.gz
+*.tgz
+*.zip
+test-results
+playwright-report
+
+# Demo/dev-only scripts are not part of the production image (the image ships
+# import_legacy.py, reset_password.py, backup.py and _common.py only).
+scripts/seed_demo.py
+scripts/run_demo.py
+scripts/package_release.py
+
+# Not needed at runtime (only the single-source user guide is copied into the
+# image for the in-app 使用文档 page; keep the negation after the exclusion).
+tests
+docs/*
+!docs/USER_GUIDE.md
+PLAN.md
+requirements-dev.txt
+Dockerfile
+docker-compose.yml
+.dockerignore
+README.md

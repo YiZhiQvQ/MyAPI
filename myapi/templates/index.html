@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="{{ product_title }} · {{ product_subtitle }}">
+  <meta name="myapi-brand" content="{{ product_name }}">
+  <meta name="myapi-brand-default" content="{{ product_default_name }}">
+  <meta name="myapi-tagline" content="{{ product_tagline }}">
+  <meta name="myapi-owner-label" content="{{ product_owner_label }}">
+  <meta name="myapi-version" content="{{ product_version }}">
+  <title>用量总览 · {{ product_name }}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/base.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/css/dashboard.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/css/admin-forms.css?v={{ asset_version }}">
+  <!-- admin.css 由 app.js 在进入管理页路由时探测并按需加载，避免文件尚未就绪时产生 404 -->
+  <script type="module" src="/static/js/app.js?v={{ asset_version }}"></script>
+</head>
+<body class="is-booting">
+  <a class="skip-link" href="#page">跳到主要内容</a>
+
+  <div class="app-shell" id="app">
+    <aside class="sidebar" id="sidebar" aria-label="侧边导航">
+      <a class="sidebar-brand" href="#/overview" aria-label="{{ product_title }}首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="34" height="34" role="img" aria-hidden="true">
+            <rect width="40" height="40" rx="9" fill="#3964fe"/>
+            <rect x="9.5" y="22" width="5" height="9" rx="2" fill="#ffffff"/>
+            <rect x="17.5" y="15" width="5" height="16" rx="2" fill="#ffffff"/>
+            <rect x="25.5" y="9" width="5" height="22" rx="2" fill="#ffffff"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">{{ product_name }}</span>
+          <span class="brand-sub">{{ product_tagline }}</span>
+        </span>
+      </a>
+
+      <nav class="sidebar-nav" id="sidebar-nav" aria-label="主导航"></nav>
+
+      <div class="sidebar-foot" id="sidebar-foot"></div>
+    </aside>
+
+    <button type="button" class="sidebar-scrim" id="sidebar-scrim" aria-label="关闭导航菜单" tabindex="-1"></button>
+
+    <div class="main">
+      <header class="topbar" id="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn bare menu-btn" id="menu-btn" aria-label="打开导航菜单" aria-controls="sidebar" aria-expanded="false" title="导航菜单">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <nav class="crumb" aria-label="面包屑">
+            <span class="crumb-root">工作台</span>
+            <svg class="crumb-sep" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            <span class="crumb-current" id="crumb-current" aria-current="page">用量总览</span>
+          </nav>
+        </div>
+        <div class="topbar-right">
+          <a class="health-pill is-unknown" id="topbar-health" href="#/settings" title="查看系统运行状态" aria-label="服务状态：检测中">
+            <span class="health-dot" aria-hidden="true"></span>
+            <span id="topbar-health-text">检测中…</span>
+          </a>
+          <div class="user-menu-wrap" id="user-menu-wrap">
+            <button type="button" class="user-chip" id="user-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu" title="账户菜单">
+              <span class="user-chip-avatar" id="topbar-avatar" aria-hidden="true"></span>
+              <span class="user-chip-name" id="topbar-username">…</span>
+              <svg class="user-chip-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="user-menu" id="user-menu" role="menu" aria-label="账户菜单" hidden>
+              <div class="user-menu-head" id="user-menu-head"></div>
+              <div class="user-menu-sep" role="separator"></div>
+              <button type="button" class="menu-item is-danger" id="topbar-logout" role="menuitem">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+                <span>退出登录</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="page-wrap" id="page" tabindex="-1">
+        <div class="boot-screen" id="boot-screen">
+          <div class="boot-loader" aria-hidden="true">
+            <span class="boot-logo">
+              <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+                <rect width="40" height="40" rx="10" fill="#3964fe"/>
+                <rect x="9.5" y="22" width="5" height="9" rx="2" fill="#ffffff"/>
+                <rect x="17.5" y="15" width="5" height="16" rx="2" fill="#ffffff"/>
+                <rect x="25.5" y="9" width="5" height="22" rx="2" fill="#ffffff"/>
+              </svg>
+            </span>
+            <span class="boot-pulse"></span>
+          </div>
+          <p class="boot-text">正在进入用量中心…</p>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="global-progress" id="global-progress" aria-hidden="true"><span></span></div>
+  <div class="toast-root" id="toast-root" role="region" aria-label="通知" aria-live="polite" aria-atomic="false"></div>
+  <div id="modal-root"></div>
+  <div id="drawer-root"></div>
+
+  <noscript>
+    <div class="noscript-card">{{ product_title }}需要启用 JavaScript 才能运行，请在浏览器设置中允许 JavaScript 后刷新页面</div>
+  </noscript>
+</body>
+</html>
