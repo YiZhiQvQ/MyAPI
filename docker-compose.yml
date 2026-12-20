@@ -1,5 +1,5 @@
 # MyAPI — Docker Compose deployment
-# Configure .env first (see .env.example). Data is persisted in ./data.
+# Configure .env first (see .env.example). Data is persisted in the myapi-data volume.
 services:
   myapi:
     image: myapi:1.3.0
@@ -19,7 +19,7 @@ services:
       MYAPI_BACKUP_DIR: /data/backups
       TZ: Asia/Shanghai
     volumes:
-      - ./data:/data
+      - myapi-data:/data
     mem_limit: 192m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3001/health', timeout=3).read()"]
@@ -34,3 +34,6 @@ services:
         max-file: "3"
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  myapi-data:
