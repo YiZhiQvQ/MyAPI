@@ -1,0 +1,134 @@
+# MyAPI
+
+MyAPI 是一个可自托管的 AI API 网关与团队用量管理系统，面向需要统一管理 API Key、每日预算、模型路由与用量分析的小型团队。项目采用 Python 与 SQLite 实现，单进程运行、无前端构建步骤，可通过 Docker 或 Python 虚拟环境部署。
+
+## 主要功能
+
+- **统一 API 接入**：提供 Anthropic 原生（`/v1/messages`）与 OpenAI 兼容（`/v1/chat/completions`、`/v1/models`）接口，按上游协议转发请求。
+- **员工与每日预算**：为每位员工设置独立的每日预算；请求前校验余额并原子预占额度，达到预算后拒绝请求；定时规则同步停用达到预算的令牌，次日自动恢复。
+- **模型与渠道管理**：维护模型目录、渠道凭证、上游模型映射、优先级/权重与失败熔断；支持 OpenAI/Anthropic 兼容上游与自定义计费表达式。
+- **令牌管理**：创建、轮换、启停、IP 白名单、模型限制、过期时间与密钥查看审计。
+- **用量看板**：按员工、渠道、模型查看消费、调用与 Tokens 趋势；支持今日、昨日、近 7/14/30 天、本月与自定义范围；单日按小时（0–23 时）展示；支持 CSV 导出。
+- **规则中心**：内置每日订阅重置、每日预算封顶（按员工预算）与渠道额度降级规则；支持声明式规则与沙箱 JavaScript 规则；提供调度、运行历史与手动执行。
+- **审计与安全**：管理员会话、bcrypt 密码、CSRF 防护、CSP、IP 限制、审计日志与错误脱敏。
+- **系统设置与升级**：站点名称、默认预算、计费兜底、时区、熔断、并发与内存预算；支持在启用宿主机升级 worker 的环境内上传发布包升级并自动回滚。
+- **使用文档**：管理后台内置「帮助 → 使用文档」，覆盖概念、配置、日常操作、升级、备份与排障。
+
+## 技术栈
+
+- Python 3.8+、FastAPI、Uvicorn、SQLite（WAL）
+- 原生 ES Modules 前端、Jinja2 模板，无前端构建依赖
+- Docker / Docker Compose 部署
+
+## 部署方式
+
+### 方式一：Docker Compose（推荐）
+
+前置条件：已安装 Docker 20.10+ 与 Docker Compose v2。
+
+1. 克隆本项目并进入项目根目录：
+
+   ```bash
+   git clone https://github.com/YiZhiQvQ/MyAPI.git
+   cd MyAPI
+   ```
+
+   也可直接下载仓库压缩包并解压。
+2. 创建配置文件并生成随机密钥：
+
+   ```bash
+   cp .env.example .env
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+
+3. 编辑 `.env`：填写 `MYAPI_SECRET_KEY`（上一步生成的随机值）与 `MYAPI_ADMIN_PASSWORD`（首次启动创建管理员账号使用；也可留空，由系统生成随机密码并写入数据目录的 `initial_admin.txt`）。按实际访问方式设置 `MYAPI_COOKIE_SECURE=1`（HTTPS）与 `MYAPI_TRUST_PROXY`。
+4. 启动服务：
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+5. 浏览器访问 `http://localhost:3001`（端口由 `.env` 的 `MYAPI_HOST_PORT` 控制；容器内始终监听 3001）。
+6. 使用 `MYAPI_ADMIN_USERNAME`（默认 `root`）与设置的密码登录管理后台。首次登录后，在「模型管理」「渠道」「员工与额度」「令牌」中完成基础配置。
+
+常用命令：
+
+```bash
+docker compose logs -f myapi     # 查看日志
+docker compose restart myapi     # 重启
+docker compose down              # 停止（数据保留在挂载的数据目录）
+docker compose up -d --build     # 更新代码后重新构建并启动
+```
+
+### 方式二：Python 直接运行
+
+前置条件：Python 3.8+。生产环境请使用 Python 3.10+ 或受支持的版本并配置虚拟环境。
+
+```bash
+python -m venv .venv
+# Linux / macOS
+source .venv/bin/activate
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+
+pip install -r requirements.txt
+cp .env.example .env
+# 编辑 .env：设置 MYAPI_SECRET_KEY、MYAPI_ADMIN_PASSWORD 等
+python run.py
+```
+
+默认监听 `0.0.0.0:3001`；可通过 `.env` 的 `MYAPI_HOST`、`MYAPI_PORT` 或 `python run.py --host 127.0.0.1 --port 3001` 调整。
+
+### 配置说明
+
+所有配置通过环境变量或 `.env` 文件提供；`.env.example` 包含完整列表与注释。核心配置：
+
+| 变量 | 说明 |
+|---|---|
+| `MYAPI_ENV` | `production`（默认）或 `development`；生产模式拒绝加载演示数据库 |
+| `MYAPI_SECRET_KEY` | 会话与加密用随机密钥；生产必须使用独立强随机值，不要复用或提交到仓库 |
+| `MYAPI_ADMIN_USERNAME` / `MYAPI_ADMIN_PASSWORD` | 空库首次启动时创建管理员的凭据 |
+| `MYAPI_HOST_PORT` | Docker Compose 映射到宿主机的端口（默认 3001） |
+| `MYAPI_DATA_DIR` / `MYAPI_DB_PATH` / `MYAPI_BACKUP_DIR` | 数据目录、SQLite 数据库与备份目录 |
+| `MYAPI_COOKIE_SECURE` / `MYAPI_TRUST_PROXY` | HTTPS 会话 Cookie 与可信反向代理设置 |
+| `MYAPI_TIMEZONE_OFFSET` | 时区偏移（小时，默认 8） |
+| `MYAPI_DEFAULT_DAILY_BUDGET` | 新员工默认每日预算（元，默认 50） |
+| `MYAPI_MEMORY_BUDGET_MB` / `MYAPI_ADMIN_SQLITE_CACHE_KB` | 内存软预算与 SQLite 页缓存（按部署资源调整） |
+| `MYAPI_MAX_CONCURRENT_GLOBAL` / `MYAPI_MAX_CONCURRENT_PER_TOKEN` / `MYAPI_CONCURRENCY_QUEUE_TIMEOUT_SEC` | 并发准入与排队设置 |
+
+## 首次使用
+
+1. 登录管理后台。
+2. 在「模型管理」创建对外模型并配置计费，在「渠道」添加上游连接与模型映射。
+3. 在「员工与额度」创建员工并设置每日预算；在「令牌」为员工创建 API Key。
+4. 在「规则中心」确认内置规则启用；在「系统设置」核对时区、默认预算与计费兜底。
+5. 员工使用 `sk-` API Key 调用 `/v1/messages`、`/v1/chat/completions` 或 `/v1/models`（Base URL 为部署地址）。
+
+详细操作说明见管理后台「帮助 → 使用文档」（内容源为 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)）。
+
+## 安全与运维建议
+
+- 不要将 `.env`、数据库、备份、密钥或真实员工 API Key 提交到版本库或发送给他人。
+- 生产部署请设置唯一的 `MYAPI_SECRET_KEY` 与强管理员密码；通过 HTTPS 提供服务并启用 `MYAPI_COOKIE_SECURE=1`；建议在可信反向代理后运行并正确配置 `MYAPI_TRUST_PROXY`。
+- 定期备份数据库（`scripts/backup.py`）；升级前备份并验证回滚方案。
+- 仅在低峰期进行镜像升级或重启；变更后检查 `/health`、`/api/health` 与管理后台。
+- 如使用系统升级功能，请确保宿主机升级 worker 与部署目录权限正确，并在升级后使用真实浏览器验证前端页面与接口。
+
+## 目录结构
+
+```text
+myapi/                  应用代码（FastAPI、模型/渠道/员工/令牌/规则/看板、静态资源与模板）
+docs/USER_GUIDE.md      使用文档（同时作为应用内「使用文档」的内容源）
+scripts/                运维脚本（数据库备份、管理员密码重置等）
+run.py                  本地 / 直接运行入口
+Dockerfile              容器镜像构建
+docker-compose.yml      Docker Compose 部署配置
+.env.example            配置模板
+requirements.txt        运行依赖
+```
+
+## 开发与升级说明
+
+- 版本号唯一来源为 `myapi/__init__.py` 的 `__version__`；页面标题、登录页、侧栏、使用文档与健康检查读取同一版本。
+- 展示品牌取系统设置「站点名」（默认 `MyAPI`）；技术标识（`myapi` 包、`MYAPI_*` 环境变量、镜像名、发布包名等）保持稳定，不随展示品牌变化。
+- 发布前请确保示例配置、文档与代码不包含任何真实凭据、内部域名、内网地址或个人部署信息。
