@@ -42,7 +42,7 @@ MyAPI 是一个可自托管的 AI API 网关与团队用量管理系统，面向
    ```
 
 3. 编辑 `.env`：填写 `MYAPI_SECRET_KEY`（上一步生成的随机值）与 `MYAPI_ADMIN_PASSWORD`（首次启动创建管理员账号使用；也可留空，由系统生成随机密码并写入数据目录的 `initial_admin.txt`）。按实际访问方式设置 `MYAPI_COOKIE_SECURE=1`（HTTPS）与 `MYAPI_TRUST_PROXY`。
-4. 启动服务：
+4. 启动服务（数据持久化在 Docker 命名卷 `myapi-data` 中，无需手动创建宿主机目录）：
 
    ```bash
    docker compose up -d --build
