@@ -349,14 +349,15 @@ function syncFilterOptions() {
   }
   if (modelSel) {
     const rawModels = Array.isArray(meta.models) ? meta.models : [];
-    const names = [];
+    const items = [];
     rawModels.forEach((m) => {
       const name = typeof m === 'string' ? m : (m && (m.name || m.label || m.value)) || '';
-      if (name && !names.includes(name)) names.push(String(name));
+      const deleted = !!(m && typeof m === 'object' && m.deleted);
+      if (name && !items.some((x) => x.name === String(name))) items.push({ name: String(name), deleted });
     });
-    if (f.model && !names.includes(f.model)) names.push(f.model);
-    names.sort((a, b) => a.localeCompare(b, 'zh-CN'));
-    modelSel.innerHTML = `<option value="">全部模型</option>${names.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}`;
+    if (f.model && !items.some((x) => x.name === f.model)) items.push({ name: String(f.model), deleted: false });
+    items.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    modelSel.innerHTML = `<option value="">全部模型</option>${items.map((m) => `<option value="${esc(m.name)}">${esc(m.name + (m.deleted ? '（已删除）' : ''))}</option>`).join('')}`;
     modelSel.value = f.model || '';
   }
 }
@@ -464,7 +465,8 @@ function logRowHtml(item) {
   const tokens = totalTokens(item);
   const reqId = String(item.request_id || '');
   const errMsg = String(item.error_message || '');
-  const model = String(item.model_name || '未知模型');
+  const modelBase = String(item.model_name || '未知模型');
+  const model = item.model_deleted ? `${modelBase}（已删除）` : modelBase;
   const upstream = String(item.upstream_model || '');
   const channel = String(item.channel_name || '');
   const subParts = [];
@@ -622,7 +624,7 @@ function openLogDetail(item) {
       <span class="adm-detail-hero-ico" aria-hidden="true">${icon(ok ? 'check-circle' : 'alert-circle', 21)}</span>
       <div class="adm-detail-hero-main">
         <div class="adm-detail-hero-title">${ok ? '调用成功' : '调用失败'}<span class="badge ${ok ? 'badge-success' : 'badge-danger'}"><span class="dot"></span>${ok ? '成功' : '失败'}</span></div>
-        <div class="adm-detail-hero-sub">${esc(item.model_name || '未知模型')}${item.channel_name ? ` · ${esc(item.channel_name)}` : ''} · ${esc(formatDateTime(item.created_at, { seconds: true }))}</div>
+        <div class="adm-detail-hero-sub">${esc((item.model_name || '未知模型') + (item.model_deleted ? '（已删除）' : ''))}${item.channel_name ? ` · ${esc(item.channel_name)}` : ''} · ${esc(formatDateTime(item.created_at, { seconds: true }))}</div>
       </div>
       <div class="adm-detail-hero-amt"><span>本次消费</span><b>${esc(formatSpend(item.spend))}</b></div>
     </div>
@@ -635,7 +637,7 @@ function openLogDetail(item) {
       ${detailItem('计费时段', esc(item.tier || '—'))}
       ${detailItem('员工', `${esc(item.employee_name || '未知员工')} <span class="muted">@${esc(item.employee_username || '—')}</span>${item.employee_id !== null && item.employee_id !== undefined ? ` <span class="muted">#${esc(item.employee_id)}</span>` : ''}`)}
       ${detailItem('API Key / 令牌', `${esc(item.token_name || '—')}${item.token_id !== null && item.token_id !== undefined ? ` <span class="muted">#${esc(item.token_id)}</span>` : ''}`)}
-      ${detailItem('模型', `<span class="mono">${esc(item.model_name || '—')}</span>`)}
+      ${detailItem('模型', `<span class="mono">${esc((item.model_name || '—') + (item.model_deleted ? '（已删除）' : ''))}</span>`)}
       ${detailItem('上游模型', `<span class="mono">${esc(item.upstream_model || '—')}</span>`)}
       ${detailItem('渠道', `${esc(item.channel_name || '—')}${item.channel_id !== null && item.channel_id !== undefined ? ` <span class="muted">#${esc(item.channel_id)}</span>` : ''}`)}
       ${detailItem('端点 / 流式', `${esc(item.endpoint || '—')} <span class="muted">· ${Number(item.stream) === 1 ? '流式' : '非流式'}</span>`)}

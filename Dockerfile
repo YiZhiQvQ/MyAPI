@@ -8,7 +8,7 @@
 #     needs make/gcc, hence build-essential is installed only in this stage).
 #   * runtime: python:3.8-slim + the prebuilt virtualenv, non-root user `app`.
 #
-# Build:  docker build -t myapi:1.4.0 .
+# Build:  docker build -t myapi:1.4.1 .
 # Run:    docker compose up -d --build      (see docker-compose.yml / README.md)
 
 # ---------------------------------------------------------------------------

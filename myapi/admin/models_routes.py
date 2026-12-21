@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Body, Depends, Request
 
-from .. import analytics, billing, channels as channel_models, defaults, model_registry, pricing_presets
+from .. import analytics, billing, channels as channel_models, defaults, model_registry, pricing_presets, tombstones
 from ..auth import get_current_admin
 from ..db import Database, get_quota_per_unit, get_timezone_offset
 from ..errors import ApiError
@@ -122,48 +122,6 @@ def _manifest(db: Database, now: Optional[int] = None) -> Dict[str, Any]:
     }
 
 
-def _delete_block(
-    obj: Any,
-    model_name: str,
-    channel_rows: Optional[Sequence[Dict[str, Any]]] = None,
-    log_count: Optional[int] = None,
-    token_rows: Optional[Sequence[Dict[str, Any]]] = None,
-) -> Optional[Tuple[str, str]]:
-    """Return (code, message) when this model must not be deleted."""
-    if log_count is None:
-        counted = _rows(obj, "SELECT COUNT(*) AS n FROM logs WHERE model_name=?", (model_name,))
-        log_count = int(counted[0]["n"] or 0) if counted else 0
-    if log_count > 0:
-        return ("has_usage", "该模型已有用量记录，请改为停用")
-    rows = channel_rows if channel_rows is not None else _rows(obj, "SELECT * FROM channels ORDER BY id")
-    for ch in rows:
-        names = channel_models.parse_channel_models(ch)
-        if "*" in names:
-            continue  # wildcard channels never block deletion and keep their CSV
-        if names == [model_name]:
-            return (
-                "channel_only_model",
-                "渠道「%s」仅绑定了该模型，请先调整渠道绑定或停用模型" % (ch.get("name") or ch["id"]),
-            )
-    tokens = (
-        token_rows
-        if token_rows is not None
-        else _rows(obj, "SELECT id, name, model_limits, model_limits_enabled FROM tokens WHERE model_limits_enabled=1 ORDER BY id")
-    )
-    for tok in tokens:
-        if int(tok.get("model_limits_enabled", 1) or 0) != 1:
-            continue
-        limits = model_registry.parse_limit_names(tok.get("model_limits"))
-        if "*" in limits:
-            continue
-        if set(limits) == {model_name}:
-            return (
-                "token_only_model",
-                "令牌「%s」仅允许该模型，请先调整令牌模型限制或停用模型" % (tok.get("name") or tok["id"]),
-            )
-    return None
-
-
 def _item(
     db: Database,
     row: Dict[str, Any],
@@ -180,7 +138,6 @@ def _item(
         at=manifest["now"],
         tz_offset=manifest["tz"],
     )
-    block = _delete_block(db, name, channel_rows=channel_rows, log_count=log_count)
     return {
         "id": int(row["id"]),
         "model_name": name,
@@ -193,8 +150,11 @@ def _item(
         "has_usage": log_count > 0,
         "pricing": pricing,
         "channels": model_registry.model_bindings(channel_rows, name),
-        "can_delete": block is None,
-        "delete_block_reason": block[1] if block else None,
+        # Deleting models with usage history is allowed too: logs keep the
+        # model name and readers mark it 「（已删除）」 via deleted_entities.
+        # Fields stay for API compatibility; only the UI's generic guard uses them.
+        "can_delete": True,
+        "delete_block_reason": None,
     }
 
 
@@ -659,22 +619,28 @@ def delete_model(
     db: Database = request.app.state.db
     stamp = _now()
 
+    auto_disabled_channels: List[Dict[str, Any]] = []
+    auto_disabled_tokens: List[Dict[str, Any]] = []
+    unrestricted_tokens: List[Dict[str, Any]] = []
     with db.transaction() as conn:
         found = _rows(conn, "SELECT * FROM models WHERE id=?", (model_id,))
         if not found:
             raise ApiError(404, "模型不存在", "model_not_found")
         model_name = str(found[0].get("model_name") or "")
+        known_models = {
+            str(r.get("model_name") or "")
+            for r in _rows(conn, "SELECT model_name FROM models ORDER BY id")
+            if r.get("model_name")
+        }
         channel_rows = _rows(conn, "SELECT * FROM channels ORDER BY id")
         all_token_rows = _rows(
-            conn, "SELECT id, name, model_limits, model_limits_enabled FROM tokens ORDER BY id"
+            conn,
+            "SELECT id, name, model_limits, model_limits_enabled, status, auto_disabled "
+            "FROM tokens ORDER BY id",
         )
-        log_rows = _rows(conn, "SELECT COUNT(*) AS n FROM logs WHERE model_name=?", (model_name,))
-        log_count = int(log_rows[0]["n"] or 0) if log_rows else 0
-        block = _delete_block(
-            conn, model_name, channel_rows=channel_rows, log_count=log_count, token_rows=all_token_rows
-        )
-        if block is not None:
-            raise ApiError(409, block[1], block[0])
+        # Models are deletable even with usage history.  Old logs keep the
+        # model name string; the tombstone lets readers mark it 「（已删除）」.
+        tombstones.record_model(conn, found[0], now=stamp, actor=admin["id"])
 
         cfg = _billing_cfg(conn)
         expressions = dict(cfg["expressions"])
@@ -706,13 +672,15 @@ def delete_model(
             elif model_name in names:
                 remaining = [n for n in names if n != model_name]
                 if not remaining:
-                    # _delete_block should have caught channel_only_model.
-                    raise ApiError(
-                        409,
-                        "渠道「%s」仅绑定了该模型，请先调整渠道绑定或停用模型" % (ch.get("name") or cid),
-                        "channel_only_model",
-                    )
-                names = remaining
+                    # The model was the channel's only model: remove the
+                    # binding (otherwise ensure_model_catalogue would resurrect
+                    # the deleted model from the channel CSV) and auto-disable
+                    # the now model-less channel.
+                    names = []
+                    if int(ch.get("status") or 0) == 1:
+                        auto_disabled_channels.append({"id": cid, "name": str(ch.get("name") or "")})
+                else:
+                    names = remaining
                 changed = True
             if changed:
                 channel_updates.append((cid, ",".join(names), _mapping_text(mapping), old_mapping))
@@ -723,12 +691,46 @@ def delete_model(
             if model_name not in limits:
                 continue
             remaining = [n for n in limits if n != model_name]
+            if not remaining and int(tok.get("model_limits_enabled") or 0) == 1:
+                if "*" not in limits and known_models.issubset(set(limits)):
+                    # "All models" token: it covered every known model (the
+                    # product auto-appends new models to such tokens), so after
+                    # deleting the last one it becomes unrestricted — same
+                    # intent.  Flip the flag explicitly so the UI shows 不限
+                    # instead of an inconsistent enabled+empty state.
+                    unrestricted_tokens.append({"id": int(tok["id"]), "name": str(tok.get("name") or "")})
+                    continue
+                # A genuinely restricted token (its limits were a strict
+                # subset of the catalogue).  Removing the name would leave
+                # enabled=1 + empty limits, which this product treats as
+                # *unrestricted* — never widen access silently.  Keep the
+                # (now dangling) limit and disable the token until an
+                # administrator adjusts its model limits and re-enables it.
+                if int(tok.get("status") or 0) == 1:
+                    auto_disabled_tokens.append({"id": int(tok["id"]), "name": str(tok.get("name") or "")})
+                continue
             token_updates.append((int(tok["id"]), ",".join(remaining)))
 
         if channel_updates:
             _apply_channel_updates(conn, channel_updates, stamp)
+        for item in auto_disabled_channels:
+            conn.execute(
+                "UPDATE channels SET status=2, updated_at=? WHERE id=?", (stamp, item["id"])
+            )
         for tid, limits_text in token_updates:
-            conn.execute("UPDATE tokens SET model_limits=? WHERE id=?", (limits_text, tid))
+            conn.execute(
+                "UPDATE tokens SET model_limits=?, updated_at=? WHERE id=?", (limits_text, stamp, tid)
+            )
+        for item in auto_disabled_tokens:
+            conn.execute(
+                "UPDATE tokens SET status=2, auto_disabled=0, updated_at=? WHERE id=?",
+                (stamp, item["id"]),
+            )
+        for item in unrestricted_tokens:
+            conn.execute(
+                "UPDATE tokens SET model_limits_enabled=0, model_limits='', updated_at=? WHERE id=?",
+                (stamp, item["id"]),
+            )
         if expressions_changed:
             _store_expressions(conn, expressions, stamp)
         conn.execute("DELETE FROM models WHERE id=?", (model_id,))
@@ -740,11 +742,53 @@ def delete_model(
             "model_name": model_name,
             "channels_updated": len(channel_updates),
             "tokens_updated": len(token_updates),
+            "disabled_channels": [i["id"] for i in auto_disabled_channels],
+            "disabled_tokens": [i["id"] for i in auto_disabled_tokens],
+            "unrestricted_tokens": [i["id"] for i in unrestricted_tokens],
             "billing_removed": expressions_changed,
         },
         ip=request_ip(request),
     )
-    return {"ok": True, "message": "已删除模型「%s」" % model_name}
+    for item in auto_disabled_channels:
+        audit(
+            db, admin, "channel.auto_disabled", "channel", item["id"],
+            "模型「%s」已删除，渠道「%s」失去全部模型并自动停用" % (model_name, item["name"]),
+            {"reason": "model_delete", "model_id": model_id, "model_name": model_name},
+            ip=request_ip(request),
+        )
+    for item in auto_disabled_tokens:
+        audit(
+            db, admin, "token.auto_disabled", "token", item["id"],
+            "模型「%s」已删除，令牌「%s」仅允许该模型并自动停用" % (model_name, item["name"]),
+            {"reason": "model_delete", "model_id": model_id, "model_name": model_name},
+            ip=request_ip(request),
+        )
+    for item in unrestricted_tokens:
+        audit(
+            db, admin, "token.auto_unrestricted", "token", item["id"],
+            "模型「%s」已删除，原「全模型」令牌「%s」转为不限模型" % (model_name, item["name"]),
+            {"reason": "model_delete", "model_id": model_id, "model_name": model_name},
+            ip=request_ip(request),
+        )
+    message = "已删除模型「%s」" % model_name
+    if auto_disabled_channels:
+        message += "；已自动停用失去全部模型的渠道：%s" % "、".join(
+            i["name"] or ("#%d" % i["id"]) for i in auto_disabled_channels
+        )
+    if auto_disabled_tokens:
+        message += "；已自动停用仅允许该模型的令牌：%s" % "、".join(
+            i["name"] or ("#%d" % i["id"]) for i in auto_disabled_tokens
+        )
+    if unrestricted_tokens:
+        message += "；%d 个原「全模型」令牌已改为不限模型" % len(unrestricted_tokens)
+    result: Dict[str, Any] = {"ok": True, "message": message}
+    if auto_disabled_channels:
+        result["disabled_channels"] = auto_disabled_channels
+    if auto_disabled_tokens:
+        result["disabled_tokens"] = auto_disabled_tokens
+    if unrestricted_tokens:
+        result["unrestricted_tokens"] = unrestricted_tokens
+    return result
 
 
 @router.post("/models/estimate")

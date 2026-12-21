@@ -24,6 +24,7 @@ DELETED_MARK = "（已删除）"
 EMPLOYEE = "employee"
 TOKEN = "token"
 CHANNEL = "channel"
+MODEL = "model"
 
 
 def _record(
@@ -81,6 +82,26 @@ def record_channel(conn: Any, channel: Dict[str, Any], now: Any = 0, actor: Opti
         channel.get("id"),
         channel.get("name") or "",
         channel.get("provider") or "",
+        0,
+        now,
+        actor,
+    )
+
+
+def record_model(conn: Any, model: Dict[str, Any], now: Any = 0, actor: Optional[int] = None) -> None:
+    """Snapshot a deleted model.
+
+    Usage logs store the model *name* (not an id), so the tombstone is keyed
+    by the model's id but carries the name; readers match log.model_name
+    against these names.  If a model with the same name is created again the
+    name counts as live and old logs stop showing the marker.
+    """
+    _record(
+        conn,
+        MODEL,
+        model.get("id"),
+        model.get("model_name") or "",
+        model.get("display_name") or "",
         0,
         now,
         actor,

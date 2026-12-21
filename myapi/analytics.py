@@ -189,6 +189,23 @@ def _has_logs_for(db: Database, column: str, value: int) -> bool:
         return False
 
 
+def _deleted_model_names(db: Database) -> Set[str]:
+    """Model names whose catalogue row was deleted and that are not live again.
+
+    Logs store only the model *name*; matching it against tombstones lets
+    readers show ``模型名（已删除）``.  A newly created model with the same name
+    counts as live again, so old logs stop showing the marker (they are
+    indistinguishable by design).
+    """
+    tomb = _deleted_entity_map(db, tombstones.MODEL)
+    names = {str(t.get("name") or "").strip() for t in tomb.values()}
+    names.discard("")
+    if not names:
+        return set()
+    live = {str(r["model_name"]) for r in db.query("SELECT model_name FROM models")}
+    return names - live
+
+
 def _ghost_user(entity_id: int, tomb: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Read-only pseudo user row for a deleted employee (never persisted)."""
     tomb = tomb or {}
@@ -1036,6 +1053,7 @@ def get_dashboard(db: Database, params: Dict[str, Any], now: Optional[int] = Non
 
     # ---- Trends ----
     channel_map = _channels_map(db)
+    deleted_models = _deleted_model_names(db)
     trends = {
         "employee": _build_trend_dimension(
             daily_rows, "employee", scope, channel_map, bucket_meta, qpu, hourly=hourly
@@ -1044,7 +1062,8 @@ def get_dashboard(db: Database, params: Dict[str, Any], now: Optional[int] = Non
             daily_rows, "channel", scope, channel_map, bucket_meta, qpu, hourly=hourly
         ),
         "model": _build_trend_dimension(
-            daily_rows, "model", scope, channel_map, bucket_meta, qpu, hourly=hourly
+            daily_rows, "model", scope, channel_map, bucket_meta, qpu, hourly=hourly,
+            deleted_models=deleted_models,
         ),
     }
 
@@ -1070,6 +1089,7 @@ def _build_trend_dimension(
     bucket_meta: List[Tuple[str, str, str]],
     quota_per_unit: int,
     hourly: bool = False,
+    deleted_models: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
     """Build one trend dimension for the prepared bucket list.
 
@@ -1098,7 +1118,9 @@ def _build_trend_dimension(
                 return "0", "未记录渠道"
             return str(cid), "渠道 #%d%s" % (cid, tombstones.DELETED_MARK)
         model = str(row.get("model") or "")
-        return (model or "未知模型"), (model or "未知模型")
+        key = model or "未知模型"
+        label = key + tombstones.DELETED_MARK if (deleted_models and key in deleted_models) else key
+        return key, label
 
     for row in rows:
         key, label = key_and_label(row)
@@ -1282,7 +1304,11 @@ def _filters_meta(
             model_names.add(str(row["model_name"]))
     for name in _log_model_names(db):
         model_names.add(name)
-    models_list = [{"name": name} for name in sorted(model_names)]
+    deleted_models = _deleted_model_names(db)
+    models_list = [
+        {"name": name, "deleted": name in deleted_models}
+        for name in sorted(model_names)
+    ]
     return {
         "employees": employees,
         "tokens": tokens,
@@ -1423,6 +1449,7 @@ def get_employee_usage(
 
     channel_tomb = _deleted_entity_map(db, tombstones.CHANNEL)
     token_tomb = _deleted_entity_map(db, tombstones.TOKEN)
+    deleted_models = _deleted_model_names(db)
 
     def breakdown_rows(
         rows: List[Dict[str, Any]], label_key: str, kind: Optional[str] = None
@@ -1445,6 +1472,9 @@ def get_employee_usage(
                 elif not label:
                     tomb = token_tomb.get(int(key)) if key.lstrip("-").isdigit() else None
                     label = (str((tomb or {}).get("name") or "").strip() or ("API Key #%s" % key)) + tombstones.DELETED_MARK
+            elif kind == "model":
+                if label in deleted_models:
+                    label = label + tombstones.DELETED_MARK
             if not label:
                 label = "未知"
             spend_q = int(r.get("spend_q") or 0)
@@ -1522,7 +1552,7 @@ def get_employee_usage(
             },
         },
         "breakdowns": {
-            "models": breakdown_rows(model_rows, "label"),
+            "models": breakdown_rows(model_rows, "label", kind="model"),
             "channels": breakdown_rows(channel_rows, "label", kind="channel"),
             "tokens": breakdown_rows(token_rows, "label", kind="token"),
         },
@@ -1797,7 +1827,9 @@ def _log_labels(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _serialize_log_row(row: Dict[str, Any], quota_per_unit: int) -> Dict[str, Any]:
+def _serialize_log_row(
+    row: Dict[str, Any], quota_per_unit: int, deleted_models: Optional[Set[str]] = None
+) -> Dict[str, Any]:
     use_time = float(row.get("use_time") or 0)
     quota = int(row.get("quota") or 0)
     prompt_tokens = int(row.get("prompt_tokens") or 0)
@@ -1805,6 +1837,8 @@ def _serialize_log_row(row: Dict[str, Any], quota_per_unit: int) -> Dict[str, An
     cache_read = int(row.get("cache_read_tokens") or 0)
     first_token_ms = row.get("first_token_ms")
     labels = _log_labels(row)
+    model_name = row.get("model_name") or ""
+    model_deleted = bool(model_name and deleted_models and model_name in deleted_models)
     return {
         "id": int(row["id"]),
         "created_at": int(row["created_at"]),
@@ -1819,7 +1853,8 @@ def _serialize_log_row(row: Dict[str, Any], quota_per_unit: int) -> Dict[str, An
         "channel_id": row.get("channel_id"),
         "channel_name": labels["channel_name"],
         "channel_deleted": labels["channel_deleted"],
-        "model_name": row.get("model_name") or "",
+        "model_name": model_name,
+        "model_deleted": model_deleted,
         "upstream_model": row.get("upstream_model") or "",
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
@@ -1862,11 +1897,12 @@ def _query_log_items(
     db: Database, where: str, args: Sequence[Any], limit: int, offset: int
 ) -> List[Dict[str, Any]]:
     qpu = get_quota_per_unit(db)
+    deleted_models = _deleted_model_names(db)
     rows = db.query(
         _log_select() + "WHERE " + where + " ORDER BY l.created_at DESC, l.id DESC LIMIT ? OFFSET ?",
         list(args) + [int(limit), int(offset)],
     )
-    return [_serialize_log_row(r, qpu) for r in rows]
+    return [_serialize_log_row(r, qpu, deleted_models) for r in rows]
 
 
 def _logs_filter_meta(db: Database) -> Dict[str, Any]:
@@ -1927,11 +1963,12 @@ def _logs_filter_meta(db: Database) -> Dict[str, Any]:
     model_names: Set[str] = set()
     for name in _log_model_names(db):
         model_names.add(name)
+    deleted_models = _deleted_model_names(db)
     return {
         "employees": employees,
         "tokens": tokens,
         "channels": channels,
-        "models": [{"name": m} for m in sorted(model_names)],
+        "models": [{"name": m, "deleted": m in deleted_models} for m in sorted(model_names)],
     }
 
 
@@ -2094,15 +2131,17 @@ def export_logs_csv(
         "输入Tokens", "输出Tokens", "缓存命中Tokens", "消费(CNY)", "耗时(秒)",
         "首字(ms)", "计费时段", "错误信息", "请求ID",
     ]
+    deleted_models = _deleted_model_names(db)
     out_rows: List[List[Any]] = []
     for r in rows:
         labels = _log_labels(r)
+        model_name = r.get("model_name") or ""
         out_rows.append([
             format_local(int(r["created_at"]), tz_offset, "%Y-%m-%d %H:%M:%S"),
             labels["employee_name"] or labels["employee_username"] or "",
             labels["employee_username"] or "",
             labels["token_masked_key"],
-            r.get("model_name") or "",
+            model_name + (tombstones.DELETED_MARK if model_name in deleted_models else ""),
             r.get("upstream_model") or "",
             labels["channel_name"] or "",
             "成功" if int(r.get("status") or 0) == 1 else "失败",

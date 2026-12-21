@@ -448,7 +448,7 @@ async function deleteModel(model) {
   }
   const ok = await confirmDialog({
     title: '删除模型？',
-    message: `将删除模型「${name}」，并移除其计费配置、渠道映射与令牌限制中的引用；此操作无法撤销`,
+    message: `将删除模型「${name}」，并移除其计费配置、渠道映射与令牌限制中的引用；历史用量记录仍会保留并显示为「${name}（已删除）」；\n\n若有渠道仅绑定该模型，或令牌仅允许该模型，它们会被自动停用（可在对应页面调整后重新启用）；此操作无法撤销`,
     confirmText: '删除模型',
     danger: true,
     icon: 'trash',

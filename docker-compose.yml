@@ -7,7 +7,7 @@
 # Make sure host port 3000 is free before starting.
 services:
   myapi:
-    image: myapi:1.4.0
+    image: myapi:1.4.1
     build:
       context: .
       dockerfile: Dockerfile
