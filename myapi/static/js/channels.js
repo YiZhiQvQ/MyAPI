@@ -283,13 +283,9 @@ function channelCard(item) {
     : '<span class="muted-2">未设置映射（原样透传）</span>';
   const baseUrl = item.base_url || (providerMeta(provider) && providerMeta(provider).default_base_url) || '未配置';
   const cooldownHint = banned && until > 0 ? `；冷却至 ${formatDateTime(until)} 后自动探测恢复` : '';
-  const canDelete = item.has_usage === false;
-  const deleteHint = item.has_usage === true
-    ? '已有用量记录，请改为停用'
-    : (item.has_usage !== false ? '暂无法确认是否已有用量记录，请刷新后重试' : '删除渠道');
-  const deleteBtn = canDelete
-    ? `<button type="button" class="icon-btn sm bare adm-act is-danger" data-action="delete" data-id="${id}" aria-label="删除渠道 ${esc(item.name || '')}" title="删除渠道">${icon('trash', 16)}</button>`
-    : `<button type="button" class="icon-btn sm bare adm-act is-danger is-locked" data-action="delete" data-id="${id}" aria-disabled="true" aria-label="不能删除渠道 ${esc(item.name || '')}：${esc(deleteHint)}" title="${esc(deleteHint)}">${icon('trash', 16)}</button>`;
+  // 已有用量记录也可以删除；历史记录会保留并显示为「渠道名（已删除）」。
+  const deleteHint = item.has_usage === true ? '删除渠道（已有用量记录会保留并标记为已删除）' : '删除渠道';
+  const deleteBtn = `<button type="button" class="icon-btn sm bare adm-act is-danger" data-action="delete" data-id="${id}" aria-label="删除渠道 ${esc(item.name || '')}" title="${esc(deleteHint)}">${icon('trash', 16)}</button>`;
   return `<article class="adm-channel${enabled ? '' : ' is-off'}${banned ? ' is-banned' : ''}" data-id="${id}" aria-label="渠道 ${esc(item.name || '')}">
     <div class="adm-channel-top">
       <div class="adm-channel-id">
@@ -452,32 +448,16 @@ async function resetBan(item) {
 async function deleteChannel(item) {
   const id = Number(item.id);
   const name = item.name || '该渠道';
-  if (item.has_usage === true) {
-    toast('该渠道已有用量记录，请改为停用', 'warning');
-    return;
-  }
-  if (item.has_usage !== false) {
-    toast('暂无法确认该渠道是否已有用量记录，请刷新后重试', 'warning');
-    return;
-  }
   const ok = await confirmDialog({
     title: '删除渠道？',
-    message: `将永久删除渠道「${name}」；仅当该渠道没有任何用量记录时才可删除；若已有用量，请改为停用；\n\n此操作无法撤销；仅由此渠道提供且已启用的模型会自动停用，可在模型管理中重新绑定并启用`,
+    message: `将永久删除渠道「${name}」；历史用量记录仍会保留，并显示为「${name}（已删除）」；删除后可用同一名称重新创建渠道；\n\n此操作无法撤销；仅由此渠道提供且已启用的模型会自动停用，可在模型管理中重新绑定并启用`,
     confirmText: '删除渠道',
     danger: true,
     icon: 'trash',
   });
   if (!ok || !alive) return;
-  try {
-    const resp = await api(`/api/admin/channels/${id}`, { method: 'DELETE' });
-    toast((resp && resp.message) || '渠道已删除', 'success');
-  } catch (err) {
-    if (err && err.status === 409) {
-      toast((err && err.message) || '该渠道已有用量记录，请改为停用', 'error');
-      return;
-    }
-    throw err;
-  }
+  const resp = await api(`/api/admin/channels/${id}`, { method: 'DELETE' });
+  toast((resp && resp.message) || '渠道已删除', 'success');
   await load({ silent: true });
 }
 

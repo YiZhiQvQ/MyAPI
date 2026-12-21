@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Body, Depends, Request
 
-from .. import model_registry, upstream_models
+from .. import model_registry, tombstones, upstream_models
 from ..auth import get_current_admin, mask_key
 from ..db import Database, get_quota_per_unit, get_timezone_offset
 from ..errors import ApiError
@@ -481,19 +481,22 @@ def delete_channel(
         if not existing:
             raise ApiError(404, "渠道不存在", "not_found")
         old_rows = db.query("SELECT * FROM channels ORDER BY id")
-        count = int(db.scalar("SELECT COUNT(*) FROM logs WHERE channel_id=?", (channel_id,), default=0) or 0)
-        if count > 0:
-            raise ApiError(409, "该渠道已有用量记录，请改为停用", "has_usage")
+        # History stays readable: a tombstone keeps the channel name so old
+        # logs / trend breakdowns show "名称（已删除）" after the hard delete.
+        tombstones.record_channel(conn, existing, now=now_ts(), actor=admin["id"])
         conn.execute("DELETE FROM channels WHERE id=?", (channel_id,))
         new_rows = db.query("SELECT * FROM channels ORDER BY id")
         disabled_models = _auto_disable_orphans(conn, db, old_rows, new_rows)
-    audit(db, admin, "channel.delete", "channel", channel_id, "删除渠道 %s" % existing["name"],
+    audit(db, admin, "channel.delete", "channel", channel_id,
+          "删除渠道 %s（历史用量记录保留，显示为已删除）" % existing["name"],
           ip=request_ip(request))
     _audit_auto_disabled(db, admin, disabled_models, "channel_delete", channel_id, existing, request)
     _sync_model_catalogue(db)
     names = [m["model_name"] for m in disabled_models]
     result: Dict[str, Any] = {"ok": True, "disabled_models": names}
-    result["message"] = "渠道已删除" + ("；已自动停用失去渠道的模型：%s" % "、".join(names) if names else "")
+    result["message"] = "渠道已删除；历史用量记录仍会保留并标记为（已删除）" + (
+        "；已自动停用失去渠道的模型：%s" % "、".join(names) if names else ""
+    )
     return result
 
 

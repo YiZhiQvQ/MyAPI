@@ -726,6 +726,9 @@ function employeesCardHTML() {
 
 function budgetCell(emp) {
   const status = emp.budget_status || 'normal';
+  if (emp.deleted) {
+    return `<div class="budget-cell is-muted" title="员工已删除，历史用量记录仍保留"><div class="budget-line"><span class="budget-used">—</span><span class="budget-total">已删除</span></div><div class="budget-note">历史记录保留</div></div>`;
+  }
   const meta = budgetStatusMeta(status);
   if (status === 'disabled') {
     return `<div class="budget-cell is-muted" title="账号已停用，预算暂停统计"><div class="budget-line"><span class="budget-used">—</span><span class="budget-total">已停用</span></div><div class="budget-note">预算暂停统计</div></div>`;
@@ -751,7 +754,8 @@ function budgetCell(emp) {
 function empBadges(emp) {
   let html = '';
   if (emp.is_admin) html += '<span class="emp-tag is-admin">管理员</span>';
-  if (Number(emp.status) === 2) html += '<span class="emp-tag is-off">已停用</span>';
+  if (emp.deleted) html += '<span class="emp-tag is-off">已删除</span>';
+  else if (Number(emp.status) === 2) html += '<span class="emp-tag is-off">已停用</span>';
   return html;
 }
 
@@ -2135,7 +2139,7 @@ function drawerHeaderHTML(emp) {
         <div class="drawer-name-row">
           <h2 class="drawer-name" id="emp-drawer-title">${escapeHtml(name)}</h2>
           ${emp.is_admin ? '<span class="emp-tag is-admin">管理员</span>' : ''}
-          ${Number(emp.status) === 2 ? '<span class="emp-tag is-off">已停用</span>' : ''}
+          ${emp.deleted ? '<span class="emp-tag is-off">已删除</span>' : (Number(emp.status) === 2 ? '<span class="emp-tag is-off">已停用</span>' : '')}
         </div>
         <div class="drawer-sub">
           <span>@${escapeHtml(emp.username || '')}</span>
@@ -2158,7 +2162,8 @@ function drawerBudgetHTML(emp) {
   const tone = emp.budget_status === 'over' ? 'danger' : emp.budget_status === 'warning' ? 'warning' : (emp.budget_status === 'normal' ? 'normal' : 'muted');
   const width = Math.max(0, Math.min(100, pct));
   let note = '';
-  if (emp.budget_status === 'over') note = `已超出 ${formatMoney(Math.max(0, spent - limit), 2)}，今日预算已用尽`;
+  if (emp.deleted) note = '员工已删除，历史用量记录保留';
+  else if (emp.budget_status === 'over') note = `已超出 ${formatMoney(Math.max(0, spent - limit), 2)}，今日预算已用尽`;
   else if (emp.budget_status === 'warning') note = `剩余 ${formatMoney(Number(emp.remaining_today) || 0, 2)}，已达预警线`;
   else if (emp.budget_status === 'normal') note = `剩余 ${formatMoney(Number(emp.remaining_today) || 0, 2)}`;
   else if (emp.budget_status === 'no_budget') note = '未设置每日预算';
@@ -2172,7 +2177,7 @@ function drawerBudgetHTML(emp) {
   return `<section class="drawer-section drawer-budget tone-${tone}" aria-label="今日预算">
     <div class="drawer-section-head">
       <div class="drawer-section-title-wrap"><span class="drawer-h3">今日预算</span><span class="drawer-live"><span class="live-dot" aria-hidden="true"></span>实时</span></div>
-      <span class="badge ${meta.badgeClass}"><span class="dot" aria-hidden="true"></span>${escapeHtml(meta.label)}</span>
+      <span class="badge ${meta.badgeClass}"><span class="dot" aria-hidden="true"></span>${escapeHtml(emp.deleted ? '已删除' : meta.label)}</span>
     </div>
     <div class="drawer-budget-main">
       <div class="drawer-budget-value">${escapeHtml(formatMoney(spent, 2))}${limit > 0 ? `<span class="drawer-budget-total">/ ${escapeHtml(formatMoney(limit, 2))}</span>` : '<span class="drawer-budget-total">未设预算</span>'}</div>

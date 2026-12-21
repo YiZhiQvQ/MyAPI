@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Request
 
+from .. import tombstones
 from ..auth import (
     generate_api_key,
     get_current_admin,
@@ -339,12 +340,21 @@ def delete_employee(
         raise ApiError(404, "员工不存在", "not_found")
     if employee_id == int(admin["id"]):
         raise ApiError(400, "不能删除当前登录的账号", "cannot_delete_self")
-    count = int(db.scalar("SELECT COUNT(*) FROM logs WHERE user_id=?", (employee_id,), default=0) or 0)
-    if count > 0:
-        raise ApiError(409, "该员工已有用量记录，请改为停用", "has_usage")
+    now = now_ts()
     with db.transaction() as conn:
+        # Snapshot the employee and every API key they own (the tokens are
+        # removed by ON DELETE CASCADE below).  History keeps the names with a
+        # “（已删除）” marker; credentials stop working immediately.
+        for token_row in db.query("SELECT * FROM tokens WHERE user_id=?", (employee_id,)):
+            tombstones.record_token(conn, token_row, now=now, actor=admin["id"])
+        tombstones.record_employee(conn, user, now=now, actor=admin["id"])
+        conn.execute("DELETE FROM quota_reservations WHERE user_id=?", (employee_id,))
         conn.execute("DELETE FROM users WHERE id=?", (employee_id,))
     audit(db, admin, "employee.delete", "employee", employee_id,
-          "删除员工 %s" % (user.get("display_name") or user.get("username")),
+          "删除员工 %s（同时失效其全部 API Key；历史用量记录保留，显示为已删除）"
+          % (user.get("display_name") or user.get("username")),
           ip=request_ip(request))
-    return {"ok": True}
+    return {
+        "ok": True,
+        "message": "员工已删除；其登录账号与全部 API Key 立即失效，历史用量记录仍会保留并标记为（已删除）",
+    }

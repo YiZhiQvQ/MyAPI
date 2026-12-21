@@ -825,32 +825,16 @@ async function toggleToken(item) {
 
 async function deleteToken(item) {
   const name = item.name || '该令牌';
-  if (item.has_usage === true) {
-    toast('该令牌已有用量记录，请改为停用', 'warning');
-    return;
-  }
-  if (item.has_usage !== false) {
-    toast('暂无法确认该令牌是否已有用量记录，请刷新后重试', 'warning');
-    return;
-  }
   const ok = await confirmDialog({
     title: '删除令牌？',
-    message: `将永久删除令牌「${name}」；仅当该令牌没有任何用量记录时才可删除；若已有用量，请改为停用；\n\n此操作无法撤销，使用该密钥的客户端将立即失效`,
+    message: `将永久删除令牌「${name}」；使用该密钥的客户端将立即失效；历史用量记录仍会保留，并显示为「${name}（已删除）」；\n\n此操作无法撤销`,
     confirmText: '删除令牌',
     danger: true,
     icon: 'trash',
   });
   if (!ok || !alive) return;
-  try {
-    await api(`/api/admin/tokens/${Number(item.id)}`, { method: 'DELETE' });
-    toast(`已删除令牌「${name}」`, 'success');
-  } catch (err) {
-    if (err && err.status === 409) {
-      toast((err && err.message) || '该令牌已有用量记录，请改为停用', 'error');
-      return;
-    }
-    throw err;
-  }
+  const resp = await api(`/api/admin/tokens/${Number(item.id)}`, { method: 'DELETE' });
+  toast((resp && resp.message) || `已删除令牌「${name}」`, 'success');
   await load({ silent: true });
 }
 
@@ -930,7 +914,7 @@ function openTokenForm(item = null) {
         </div>`}
         <div class="field">
           <label class="field-label" for="tok-name">令牌名称 <span class="req">*</span></label>
-          <input id="tok-name" name="name" data-field="name" class="input" type="text" value="${esc(isEdit ? (item.name || '') : '')}" placeholder="例如 user01 主密钥" maxlength="64" autocomplete="off">
+          <input id="tok-name" name="name" data-field="name" class="input" type="text" value="${esc(isEdit ? (item.name || '') : '')}" placeholder="例如 JX01 主密钥" maxlength="64" autocomplete="off">
           <p class="field-error" data-error-for="name" role="alert"></p>
         </div>
         <div class="field span-2 tok-expiry-field">
@@ -1321,11 +1305,8 @@ function onRootClick(event) {
     if (menuCtx && menuCtx.anchor === actionEl) { closeRowMenu(); return; }
     const active = Number(item.status) === 1;
     const auto = Number(item.auto_disabled) === 1;
-    const hasUsage = item.has_usage === true;
-    const canDelete = item.has_usage === false;
-    const deleteHint = hasUsage
-      ? '已有用量记录，请改为停用'
-      : (item.has_usage !== false ? '暂无法确认是否已有用量记录，请刷新后重试' : '');
+    const canDelete = true;
+    const deleteHint = '';
     const items = [
       { action: 'edit', icon: 'edit', label: '编辑令牌' },
       { action: 'rotate', icon: 'rotate', label: '轮换密钥' },

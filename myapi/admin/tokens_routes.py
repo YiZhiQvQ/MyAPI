@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Body, Depends, Request
 
-from .. import model_registry
+from .. import model_registry, tombstones
 from ..auth import generate_api_key, get_current_admin, mask_key
 from ..db import Database, get_quota_per_unit, get_timezone_offset
 from ..errors import ApiError
@@ -358,13 +358,20 @@ def delete_token(
 ) -> Dict[str, Any]:
     token_id = parse_id(token_id, "令牌 ID")
     db: Database = request.app.state.db
-    row = db.query_one("SELECT * FROM tokens WHERE id=?", (token_id,))
-    if row is None:
-        raise ApiError(404, "令牌不存在", "not_found")
-    count = int(db.scalar("SELECT COUNT(*) FROM logs WHERE token_id=?", (token_id,), default=0) or 0)
-    if count > 0:
-        raise ApiError(409, "该令牌已有用量记录，请改为停用", "has_usage")
-    db.execute("DELETE FROM tokens WHERE id=?", (token_id,))
-    audit(db, admin, "token.delete", "token", token_id, "删除令牌 %s" % (row.get("name") or token_id),
+    now = now_ts()
+    with db.transaction() as conn:
+        row = db.query_one("SELECT * FROM tokens WHERE id=?", (token_id,))
+        if row is None:
+            raise ApiError(404, "令牌不存在", "not_found")
+        # Hard delete stays: the key stops working immediately and its name/key
+        # are freed.  Keep a display tombstone so historical usage logs and
+        # dashboard breakdowns can still show "名称（已删除）".
+        tombstones.record_token(conn, row, now=now, actor=admin["id"])
+        conn.execute("DELETE FROM tokens WHERE id=?", (token_id,))
+    audit(db, admin, "token.delete", "token", token_id,
+          "删除令牌 %s（历史用量记录保留，显示为已删除）" % (row.get("name") or token_id),
           ip=request_ip(request))
-    return {"ok": True}
+    return {
+        "ok": True,
+        "message": "令牌已删除；使用该密钥的客户端将立即失效，历史用量记录仍会保留并标记为（已删除）",
+    }

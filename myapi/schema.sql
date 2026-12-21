@@ -234,4 +234,25 @@ CREATE TABLE IF NOT EXISTS mod_runs (
 CREATE INDEX IF NOT EXISTS idx_mod_runs_mod_created ON mod_runs(mod_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_mod_runs_created ON mod_runs(created_at);
 
+-- Tombstones for hard-deleted employees / API keys / channels.
+-- Deleting an entity removes the real row (credentials stop working at once,
+-- unique names/keys are freed for reuse, ON DELETE CASCADE still runs) and
+-- only stores a display snapshot here.  Historical usage records resolve the
+-- missing id through this table to show "名称（已删除）" instead of a blank or
+-- a bare numeric id.  `extra` holds the original username (employee), the
+-- masked API key (token) or the provider (channel); no usable secret is kept.
+-- `parent_id` is the owner employee id for tokens (0 otherwise).
+CREATE TABLE IF NOT EXISTS deleted_entities (
+    entity_type TEXT NOT NULL,          -- employee | token | channel
+    entity_id   INTEGER NOT NULL,
+    name        TEXT NOT NULL DEFAULT '',
+    extra       TEXT NOT NULL DEFAULT '',
+    parent_id   INTEGER NOT NULL DEFAULT 0,
+    deleted_at  INTEGER NOT NULL DEFAULT 0,
+    deleted_by  INTEGER,
+    PRIMARY KEY (entity_type, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_deleted_entities_type ON deleted_entities(entity_type, deleted_at);
+
 PRAGMA user_version = 1;

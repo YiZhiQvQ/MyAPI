@@ -440,3 +440,10 @@ def init_database(
 ) -> None:
     db.init_schema(schema_path)
     seed_defaults(db, settings=settings)
+    # Local import: tombstones -> auth -> db would cycle at module import time.
+    try:
+        from . import tombstones as _tombstones
+
+        _tombstones.backfill_orphans(db)
+    except Exception:  # a display-only migration must never block startup
+        pass

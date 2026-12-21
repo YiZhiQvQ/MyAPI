@@ -702,32 +702,16 @@ async function deleteEmployee(emp) {
     toast('不能删除当前登录账号', 'warning');
     return;
   }
-  if (emp.has_usage === true) {
-    toast('该员工已有用量记录，请改为停用', 'warning');
-    return;
-  }
-  if (emp.has_usage !== false) {
-    toast('暂无法确认该员工是否已有用量记录，请刷新后重试', 'warning');
-    return;
-  }
   const ok = await confirmDialog({
     title: '删除员工？',
-    message: `将永久删除员工「${name}」及其登录账号；仅当该员工没有任何用量记录时才可删除；若已有用量，请改为停用；\n\n此操作无法撤销`,
+    message: `将永久删除员工「${name}」及其登录账号，其全部 API Key 会立即失效；历史用量记录仍会保留，并显示为「${name}（已删除）」；\n\n此操作无法撤销`,
     confirmText: '删除员工',
     danger: true,
     icon: 'trash',
   });
   if (!ok || !alive) return;
-  try {
-    await api(`/api/admin/employees/${id}`, { method: 'DELETE' });
-    toast(`已删除员工「${name}」`, 'success');
-  } catch (err) {
-    if (err && err.status === 409) {
-      toast((err && err.message) || '该员工已有用量记录，请改为停用', 'error');
-      return;
-    }
-    throw err;
-  }
+  const resp = await api(`/api/admin/employees/${id}`, { method: 'DELETE' });
+  toast((resp && resp.message) || `已删除员工「${name}」`, 'success');
   await load({ silent: true });
 }
 
@@ -1052,11 +1036,8 @@ function onRootClick(event) {
     if (menuCtx && menuCtx.anchor === actionEl) { closeRowMenu(); return; }
     const isSelf = !!(ctxRef && ctxRef.user && Number(ctxRef.user.id) === Number(item.id));
     const active = Number(item.status) === 1;
-    const hasUsage = item.has_usage === true;
-    const canDelete = item.has_usage === false && !isSelf;
-    const deleteHint = isSelf
-      ? '当前登录账号不能删除'
-      : (hasUsage ? '已有用量记录，请改为停用' : (item.has_usage !== false ? '暂无法确认是否已有用量记录，请刷新后重试' : ''));
+    const canDelete = !isSelf;
+    const deleteHint = isSelf ? '当前登录账号不能删除' : '';
     const items = [
       { action: 'usage', icon: 'activity', label: '查看用量' },
       { action: 'edit', icon: 'edit', label: '编辑员工' },

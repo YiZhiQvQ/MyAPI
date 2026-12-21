@@ -16,6 +16,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from . import tombstones
 from .auth import get_budget_state, mask_key
 from .db import (
     Database,
@@ -117,12 +118,25 @@ def _tz_modifier(tz_offset: int) -> str:
 
 
 def _base_users(db: Database) -> List[Dict[str, Any]]:
-    """Employees: all members plus administrators who actually have usage logs."""
-    return db.query(
+    """Employees: all members plus administrators who actually have usage logs,
+    plus hard-deleted employees that still have historical usage logs.
+
+    The deleted ones are returned as ghost rows (``deleted: True``, display
+    name ending in “（已删除）”) so dashboard totals / filters / trend series
+    keep counting their history after the user row is gone.
+    """
+    users = db.query(
         "SELECT * FROM users u WHERE u.role < 100 "
         "OR EXISTS (SELECT 1 FROM logs l WHERE l.user_id = u.id) "
         "ORDER BY u.id"
     )
+    known = {int(u["id"]) for u in users}
+    for eid, tomb in sorted(_deleted_entity_map(db, tombstones.EMPLOYEE).items()):
+        if eid in known:
+            continue
+        if _has_logs_for(db, "user_id", eid):
+            users.append(_ghost_user(eid, tomb))
+    return users
 
 
 def _all_non_admin_users(db: Database) -> List[Dict[str, Any]]:
@@ -130,7 +144,83 @@ def _all_non_admin_users(db: Database) -> List[Dict[str, Any]]:
 
 
 def _channels_map(db: Database) -> Dict[int, Dict[str, Any]]:
-    return {int(c["id"]): c for c in db.query("SELECT * FROM channels ORDER BY id")}
+    channels = {int(c["id"]): c for c in db.query("SELECT * FROM channels ORDER BY id")}
+    # Deleted channels still label their historical log rows in trend series.
+    for cid, tomb in _deleted_entity_map(db, tombstones.CHANNEL).items():
+        if cid in channels:
+            continue
+        channels[cid] = {
+            "id": cid,
+            "name": (tomb.get("name") or ("渠道 #%d" % cid)) + tombstones.DELETED_MARK,
+            "provider": tomb.get("extra") or "",
+            "status": 2,
+            "deleted": True,
+        }
+    return channels
+
+
+def _deleted_entity_map(db: Database, entity_type: str) -> Dict[int, Dict[str, Any]]:
+    """Tombstone rows of one entity type: id -> {name, extra, parent_id, deleted_at}."""
+    try:
+        rows = db.query(
+            "SELECT entity_id, name, extra, parent_id, deleted_at FROM deleted_entities "
+            "WHERE entity_type=?",
+            (entity_type,),
+        )
+    except Exception:  # very old DB before the table existed; read paths stay usable
+        return {}
+    return {
+        int(r["entity_id"]): {
+            "name": r.get("name") or "",
+            "extra": r.get("extra") or "",
+            "parent_id": int(r.get("parent_id") or 0),
+            "deleted_at": int(r.get("deleted_at") or 0),
+        }
+        for r in rows
+    }
+
+
+def _has_logs_for(db: Database, column: str, value: int) -> bool:
+    if column not in ("user_id", "token_id", "channel_id"):
+        return False
+    try:
+        return bool(db.scalar("SELECT EXISTS(SELECT 1 FROM logs WHERE %s=?)" % column, (int(value),), default=0))
+    except Exception:
+        return False
+
+
+def _ghost_user(entity_id: int, tomb: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Read-only pseudo user row for a deleted employee (never persisted)."""
+    tomb = tomb or {}
+    raw = str(tomb.get("name") or "").strip() or ("员工 #%d" % int(entity_id))
+    return {
+        "id": int(entity_id),
+        "username": str(tomb.get("extra") or ""),
+        "display_name": raw + tombstones.DELETED_MARK,
+        "role": 1,
+        "status": 2,  # treated like a disabled account: excluded from budgets/alerts
+        "group_name": "",
+        "quota": 0,
+        "used_quota": 0,
+        "email": "",
+        "note": "",
+        "created_at": 0,
+        "updated_at": 0,
+        "last_login_at": None,
+        "deleted": True,
+        "_deleted": True,
+    }
+
+
+def _user_for_analytics(db: Database, user_id: int) -> Optional[Dict[str, Any]]:
+    """Live user row, or a ghost row for a deleted employee with history."""
+    user = db.query_one("SELECT * FROM users WHERE id=?", (int(user_id),))
+    if user is not None:
+        return user
+    tomb = _deleted_entity_map(db, tombstones.EMPLOYEE).get(int(user_id))
+    if tomb is None or not _has_logs_for(db, "user_id", int(user_id)):
+        return None
+    return _ghost_user(int(user_id), tomb)
 
 
 def _user_map(users: Iterable[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
@@ -432,7 +522,7 @@ def _log_model_names(db: Database) -> List[str]:
     Recursive ``MIN(name) ... WHERE name > previous`` over
     ``idx_logs_model_created(model_name, created_at)`` visits only one index
     entry per distinct model.  ``SELECT DISTINCT model_name`` scanned the whole
-    covering index (88k entries) and took ~8-10 s under NAS disk contention.
+    covering index (88k entries) and took ~8-10 s under deployment disk contention.
     """
     rows = db.query(
         "WITH RECURSIVE m(name) AS ("
@@ -455,11 +545,14 @@ def log_model_counts(db: Database) -> Dict[str, int]:
 
     ``SELECT model_name, COUNT(*) FROM logs GROUP BY model_name`` scanned the
     whole covering index (5-9 s on production); the skip-scan + per-name
-    COUNT with the equality range on the same index takes ~0.01 s once warm.
+    COUNT with the equality range on the same index takes ~0.01 s.
     """
     counts: Dict[str, int] = {}
     for name in _log_model_names(db):
-        cnt = db.scalar("SELECT COUNT(*) FROM logs WHERE model_name = ?", (name,), default=0)
+        try:
+            cnt = db.scalar("SELECT COUNT(*) FROM logs WHERE model_name = ?", (name,), default=0)
+        except TypeError:
+            cnt = db.scalar("SELECT COUNT(*) FROM logs WHERE model_name = ?", (name,))
         counts[name] = int(cnt or 0)
     return counts
 
@@ -501,7 +594,9 @@ def _prepare_dashboard(db: Database, params: Dict[str, Any], now: Optional[int] 
 
     eligible: List[Dict[str, Any]] = []
     if filters["employee_id"] is not None:
-        user = db.query_one("SELECT * FROM users WHERE id=?", (filters["employee_id"],))
+        # May be a ghost row when the selected employee was deleted; their
+        # history must stay filterable/drillable.
+        user = _user_for_analytics(db, filters["employee_id"])
         if user is not None:
             eligible = [user]
     else:
@@ -776,6 +871,7 @@ def get_dashboard(db: Database, params: Dict[str, Any], now: Optional[int] = Non
             "display_name": _display_name(user),
             "status": int(user.get("status") or 0),
             "is_admin": int(user.get("role") or 0) >= 100,
+            "deleted": bool(user.get("_deleted") or user.get("deleted")),
             "daily_limit": b["daily_limit"],
             "today_spend": _yuan(today_q, qpu),
             "today_quota": today_q,
@@ -867,7 +963,9 @@ def get_dashboard(db: Database, params: Dict[str, Any], now: Optional[int] = Non
         "avg_latency_ms": round(use_sum / total_calls * 1000.0) if total_calls else None,
         "avg_first_token_ms": round(ftm_sum / ftm_cnt) if ftm_cnt else None,
         "active_employees": active_employees,
-        "total_employees": len(eligible),
+        # Deleted-employee ghost rows exist only to keep history visible; do
+        # not count them as current staff in the KPI.
+        "total_employees": sum(1 for u in eligible if not u.get("_deleted")),
         "today": {
             "date": rng["today_str"],
             "spend": _yuan(today_spend_q, qpu),
@@ -985,12 +1083,20 @@ def _build_trend_dimension(
     def key_and_label(row: Dict[str, Any]) -> Tuple[str, str]:
         if dimension == "employee":
             uid = int(row["uid"])
-            label = _display_name(user_map.get(uid, {"username": "未知员工"}))
+            user = user_map.get(uid)
+            if user is not None:
+                label = _display_name(user)
+            else:
+                label = "员工 #%d%s" % (uid, tombstones.DELETED_MARK)
             return str(uid), label
         if dimension == "channel":
             cid = int(row["cid"] or 0)
             ch = channel_map.get(cid)
-            return str(cid), (str(ch["name"]) if ch else "未知渠道")
+            if ch is not None:
+                return str(cid), str(ch["name"])
+            if cid == 0:
+                return "0", "未记录渠道"
+            return str(cid), "渠道 #%d%s" % (cid, tombstones.DELETED_MARK)
         model = str(row.get("model") or "")
         return (model or "未知模型"), (model or "未知模型")
 
@@ -1104,6 +1210,7 @@ def _filters_meta(
             "id": int(u["id"]),
             "username": u.get("username") or "",
             "display_name": _display_name(u),
+            "deleted": bool(u.get("_deleted") or u.get("deleted")),
         }
         for u in base
     ]
@@ -1125,11 +1232,50 @@ def _filters_meta(
                 "masked_key": mask_key(t.get("key") or ""),
                 "employee_name": _display_name(emp),
                 "employee_username": t.get("employee_username") or emp.get("username") or "",
+                "deleted": False,
+            })
+    # Deleted API keys keep their usage history filterable; the tombstone
+    # supplies the original name + masked key.
+    token_tomb = _deleted_entity_map(db, tombstones.TOKEN)
+    if token_tomb:
+        employee_tomb = _deleted_entity_map(db, tombstones.EMPLOYEE)
+        live_users = {
+            int(u["id"]): u
+            for u in db.query("SELECT id, username, display_name FROM users")
+        }
+        for tid, tomb in sorted(token_tomb.items()):
+            owner = int(tomb.get("parent_id") or 0)
+            if owner not in base_map or not _has_logs_for(db, "token_id", tid):
+                continue
+            emp = (
+                base_map.get(owner)
+                or live_users.get(owner)
+                or (_ghost_user(owner, employee_tomb.get(owner)) if owner in employee_tomb else None)
+            )
+            raw_name = str(tomb.get("name") or "").strip() or ("API Key #%d" % tid)
+            tokens.append({
+                "id": tid,
+                "user_id": owner,
+                "name": raw_name + tombstones.DELETED_MARK,
+                "masked_key": tomb.get("extra") or "",
+                "employee_name": _display_name(emp) if emp else ("员工 #%d%s" % (owner, tombstones.DELETED_MARK)),
+                "employee_username": (emp or {}).get("username") or "",
+                "deleted": True,
             })
     channels = [
         {"id": int(c["id"]), "name": c["name"], "provider": c.get("provider") or ""}
         for c in db.query("SELECT id, name, provider FROM channels ORDER BY id")
     ]
+    for cid, tomb in sorted(_deleted_entity_map(db, tombstones.CHANNEL).items()):
+        if not _has_logs_for(db, "channel_id", cid):
+            continue
+        raw_name = str(tomb.get("name") or "").strip() or ("渠道 #%d" % cid)
+        channels.append({
+            "id": cid,
+            "name": raw_name + tombstones.DELETED_MARK,
+            "provider": tomb.get("extra") or "",
+            "deleted": True,
+        })
     model_names: Set[str] = set()
     for row in db.query("SELECT model_name FROM models ORDER BY id"):
         if row.get("model_name"):
@@ -1152,7 +1298,9 @@ def _filters_meta(
 def get_employee_usage(
     db: Database, employee_id: int, params: Dict[str, Any], now: Optional[int] = None
 ) -> Dict[str, Any]:
-    user = db.query_one("SELECT * FROM users WHERE id=?", (int(employee_id),))
+    # Deleted employees with history are still drillable from the dashboard;
+    # their usage is read-only and marked as deleted.
+    user = _user_for_analytics(db, int(employee_id))
     if user is None:
         raise NotFoundError("员工不存在")
     rng = resolve_range(db, params, now=now, default_days=30, max_days=MAX_DASHBOARD_DAYS)
@@ -1207,6 +1355,7 @@ def get_employee_usage(
         "remaining_today": _yuan(max(0, limit_q - today_q), qpu),
         "budget_pct": pct,
         "budget_status": budget_status,
+        "deleted": bool(user.get("_deleted") or user.get("deleted")),
     }
 
     start_ts, end_ts = rng["start_ts"], rng["end_ts"]
@@ -1272,13 +1421,32 @@ def get_employee_usage(
     # day); `active_buckets` is the hourly count when granularity == "hour".
     active_days = (1 if active_buckets > 0 else 0) if hourly else active_buckets
 
-    def breakdown_rows(rows: List[Dict[str, Any]], label_key: str) -> List[Dict[str, Any]]:
+    channel_tomb = _deleted_entity_map(db, tombstones.CHANNEL)
+    token_tomb = _deleted_entity_map(db, tombstones.TOKEN)
+
+    def breakdown_rows(
+        rows: List[Dict[str, Any]], label_key: str, kind: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         total_q = sum(int(r.get("spend_q") or 0) for r in rows)
         total_calls = sum(int(r.get("calls") or 0) for r in rows)
         out: List[Dict[str, Any]] = []
         for r in rows:
             key = str(r.get("k") if r.get("k") is not None else "")
-            label = str(r.get(label_key) or "").strip() or "未知"
+            label = str(r.get(label_key) or "").strip()
+            if kind == "channel":
+                if key in ("", "0"):
+                    label = "未记录渠道"
+                elif not label:
+                    tomb = channel_tomb.get(int(key)) if key.lstrip("-").isdigit() else None
+                    label = (str((tomb or {}).get("name") or "").strip() or ("渠道 #%s" % key)) + tombstones.DELETED_MARK
+            elif kind == "token":
+                if key in ("", "0"):
+                    label = "未记录 API Key"
+                elif not label:
+                    tomb = token_tomb.get(int(key)) if key.lstrip("-").isdigit() else None
+                    label = (str((tomb or {}).get("name") or "").strip() or ("API Key #%s" % key)) + tombstones.DELETED_MARK
+            if not label:
+                label = "未知"
             spend_q = int(r.get("spend_q") or 0)
             calls_r = int(r.get("calls") or 0)
             share = round(spend_q / total_q * 100.0, 1) if total_q > 0 else (
@@ -1303,7 +1471,7 @@ def get_employee_usage(
         (uid, start_ts, end_ts),
     )
     channel_rows = db.query(
-        "SELECT COALESCE(l.channel_id, 0) AS k, COALESCE(c.name, '未知渠道') AS label, "
+        "SELECT COALESCE(l.channel_id, 0) AS k, COALESCE(c.name, '') AS label, "
         "COUNT(*) AS calls, COALESCE(SUM(l.quota),0) AS spend_q, "
         "COALESCE(SUM(l.prompt_tokens + l.completion_tokens + l.cache_read_tokens),0) AS tokens "
         "FROM logs l LEFT JOIN channels c ON c.id = l.channel_id "
@@ -1311,7 +1479,7 @@ def get_employee_usage(
         (uid, start_ts, end_ts),
     )
     token_rows = db.query(
-        "SELECT COALESCE(l.token_id, 0) AS k, COALESCE(t.name, '未知令牌') AS label, "
+        "SELECT COALESCE(l.token_id, 0) AS k, COALESCE(t.name, '') AS label, "
         "COUNT(*) AS calls, COALESCE(SUM(l.quota),0) AS spend_q, "
         "COALESCE(SUM(l.prompt_tokens + l.completion_tokens + l.cache_read_tokens),0) AS tokens "
         "FROM logs l LEFT JOIN tokens t ON t.id = l.token_id "
@@ -1355,8 +1523,8 @@ def get_employee_usage(
         },
         "breakdowns": {
             "models": breakdown_rows(model_rows, "label"),
-            "channels": breakdown_rows(channel_rows, "label"),
-            "tokens": breakdown_rows(token_rows, "label"),
+            "channels": breakdown_rows(channel_rows, "label", kind="channel"),
+            "tokens": breakdown_rows(token_rows, "label", kind="token"),
         },
         "recent_logs": recent,
     }
@@ -1554,14 +1722,79 @@ def _log_filters_where(parsed: Dict[str, Any], include_range: bool = True) -> Tu
         args.append(parsed["status"])
     if parsed["q"]:
         pat = _like_pattern(parsed["q"])
+        # Live names come from the joins; deleted employees / API keys /
+        # channels are found through their tombstones so old records stay
+        # searchable after the entity was removed.
         conds.append(
             "(u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\' "
             "OR t.name LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' "
             "OR l.model_name LIKE ? ESCAPE '\\' OR l.upstream_model LIKE ? ESCAPE '\\' "
-            "OR l.request_id LIKE ? ESCAPE '\\' OR l.error_message LIKE ? ESCAPE '\\')"
+            "OR l.request_id LIKE ? ESCAPE '\\' OR l.error_message LIKE ? ESCAPE '\\' "
+            "OR EXISTS (SELECT 1 FROM deleted_entities de WHERE de.entity_type='employee' "
+            "AND de.entity_id=l.user_id AND (de.name LIKE ? ESCAPE '\\' OR de.extra LIKE ? ESCAPE '\\')) "
+            "OR EXISTS (SELECT 1 FROM deleted_entities de WHERE de.entity_type='token' "
+            "AND de.entity_id=l.token_id AND (de.name LIKE ? ESCAPE '\\' OR de.extra LIKE ? ESCAPE '\\')) "
+            "OR EXISTS (SELECT 1 FROM deleted_entities de WHERE de.entity_type='channel' "
+            "AND de.entity_id=l.channel_id AND de.name LIKE ? ESCAPE '\\'))"
         )
-        args.extend([pat] * 8)
+        args.extend([pat] * 13)
     return (" AND ".join(conds) if conds else "1=1"), args
+
+
+def _log_labels(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Resolve employee / token / channel labels for a log row.
+
+    Live rows use the joined names.  A hard-deleted entity gives NULL joins;
+    the tombstone snapshot then supplies the original name and the label gets
+    a “（已删除）” suffix (unknown history falls back to "员工 #12（已删除）").
+    """
+    uid = row.get("user_id")
+    tid = row.get("token_id")
+    cid = row.get("channel_id")
+
+    if row.get("employee_username") is not None:
+        employee_name = str(row.get("employee_name") or row.get("employee_username") or "未知员工")
+        employee_username = str(row.get("employee_username") or "")
+        employee_deleted = False
+    elif uid is not None:
+        base = str(row.get("deleted_employee_name") or "").strip() or ("员工 #%s" % uid)
+        employee_name = base + tombstones.DELETED_MARK
+        employee_username = str(row.get("deleted_employee_username") or "")
+        employee_deleted = True
+    else:
+        employee_name, employee_username, employee_deleted = "未知员工", "", False
+
+    if tid is None:
+        token_name, token_masked_key, token_deleted = "", "", False
+    elif row.get("token_name") is not None:
+        token_name = str(row.get("token_name") or "")
+        raw_key = str(row.get("token_key") or "")
+        token_masked_key = mask_key(raw_key) if raw_key else ""
+        token_deleted = False
+    else:
+        base = str(row.get("deleted_token_name") or "").strip() or ("API Key #%s" % tid)
+        token_name = base + tombstones.DELETED_MARK
+        token_masked_key = str(row.get("deleted_token_key") or "")
+        token_deleted = True
+
+    if cid is None:
+        channel_name, channel_deleted = "", False
+    elif row.get("channel_name") is not None:
+        channel_name, channel_deleted = str(row.get("channel_name") or ""), False
+    else:
+        base = str(row.get("deleted_channel_name") or "").strip() or ("渠道 #%s" % cid)
+        channel_name, channel_deleted = base + tombstones.DELETED_MARK, True
+
+    return {
+        "employee_name": employee_name,
+        "employee_username": employee_username,
+        "employee_deleted": employee_deleted,
+        "token_name": token_name,
+        "token_masked_key": token_masked_key,
+        "token_deleted": token_deleted,
+        "channel_name": channel_name,
+        "channel_deleted": channel_deleted,
+    }
 
 
 def _serialize_log_row(row: Dict[str, Any], quota_per_unit: int) -> Dict[str, Any]:
@@ -1571,16 +1804,21 @@ def _serialize_log_row(row: Dict[str, Any], quota_per_unit: int) -> Dict[str, An
     completion_tokens = int(row.get("completion_tokens") or 0)
     cache_read = int(row.get("cache_read_tokens") or 0)
     first_token_ms = row.get("first_token_ms")
+    labels = _log_labels(row)
     return {
         "id": int(row["id"]),
         "created_at": int(row["created_at"]),
         "employee_id": int(row["user_id"]) if row.get("user_id") is not None else None,
-        "employee_username": row.get("employee_username") or "",
-        "employee_name": row.get("employee_name") or row.get("employee_username") or "未知员工",
+        "employee_username": labels["employee_username"],
+        "employee_name": labels["employee_name"],
+        "employee_deleted": labels["employee_deleted"],
         "token_id": row.get("token_id"),
-        "token_name": row.get("token_name") or "",
+        "token_name": labels["token_name"],
+        "token_masked_key": labels["token_masked_key"],
+        "token_deleted": labels["token_deleted"],
         "channel_id": row.get("channel_id"),
-        "channel_name": row.get("channel_name") or "",
+        "channel_name": labels["channel_name"],
+        "channel_deleted": labels["channel_deleted"],
         "model_name": row.get("model_name") or "",
         "upstream_model": row.get("upstream_model") or "",
         "prompt_tokens": prompt_tokens,
@@ -1606,11 +1844,17 @@ def _serialize_log_row(row: Dict[str, Any], quota_per_unit: int) -> Dict[str, An
 def _log_select() -> str:
     return (
         "SELECT l.*, u.username AS employee_username, "
-        "COALESCE(NULLIF(u.display_name, ''), u.username, '未知员工') AS employee_name, "
-        "t.name AS token_name, t.key AS token_key, c.name AS channel_name "
+        "COALESCE(NULLIF(u.display_name, ''), u.username) AS employee_name, "
+        "t.name AS token_name, t.key AS token_key, c.name AS channel_name, "
+        "de_u.name AS deleted_employee_name, de_u.extra AS deleted_employee_username, "
+        "de_t.name AS deleted_token_name, de_t.extra AS deleted_token_key, "
+        "de_c.name AS deleted_channel_name "
         "FROM logs l LEFT JOIN users u ON u.id = l.user_id "
         "LEFT JOIN tokens t ON t.id = l.token_id "
         "LEFT JOIN channels c ON c.id = l.channel_id "
+        "LEFT JOIN deleted_entities de_u ON de_u.entity_type='employee' AND de_u.entity_id = l.user_id "
+        "LEFT JOIN deleted_entities de_t ON de_t.entity_type='token' AND de_t.entity_id = l.token_id "
+        "LEFT JOIN deleted_entities de_c ON de_c.entity_type='channel' AND de_c.entity_id = l.channel_id "
     )
 
 
@@ -1627,9 +1871,26 @@ def _query_log_items(
 
 def _logs_filter_meta(db: Database) -> Dict[str, Any]:
     employees = [
-        {"id": int(u["id"]), "username": u.get("username") or "", "display_name": _display_name(u)}
+        {"id": int(u["id"]), "username": u.get("username") or "", "display_name": _display_name(u),
+         "deleted": False}
         for u in db.query("SELECT * FROM users WHERE role < 100 ORDER BY id")
     ]
+    known_ids = {int(e["id"]) for e in employees}
+    employee_tomb = _deleted_entity_map(db, tombstones.EMPLOYEE)
+    for eid, tomb in sorted(employee_tomb.items()):
+        if eid in known_ids or not _has_logs_for(db, "user_id", eid):
+            continue
+        ghost = _ghost_user(eid, tomb)
+        employees.append({
+            "id": eid,
+            "username": ghost["username"],
+            "display_name": ghost["display_name"],
+            "deleted": True,
+        })
+    all_users = {
+        int(u["id"]): u
+        for u in db.query("SELECT id, username, display_name FROM users")
+    }
     tokens = []
     for row in db.query(
         "SELECT t.id, t.name, t.user_id, t.key, u.username AS employee_username, u.display_name, u.role "
@@ -1638,8 +1899,31 @@ def _logs_filter_meta(db: Database) -> Dict[str, Any]:
         tokens.append({
             "id": int(row["id"]),
             "label": "%s · %s" % (_display_name(row), mask_key(row.get("key") or "")),
+            "deleted": False,
         })
-    channels = [{"id": int(c["id"]), "name": c["name"]} for c in db.query("SELECT id, name FROM channels ORDER BY id")]
+    for tid, tomb in sorted(_deleted_entity_map(db, tombstones.TOKEN).items()):
+        if not _has_logs_for(db, "token_id", tid):
+            continue
+        owner = int(tomb.get("parent_id") or 0)
+        emp = all_users.get(owner) or (
+            _ghost_user(owner, employee_tomb[owner]) if owner in employee_tomb else None
+        )
+        emp_name = _display_name(emp) if emp is not None else ("员工 #%d%s" % (owner, tombstones.DELETED_MARK))
+        raw_name = str(tomb.get("name") or "").strip() or ("API Key #%d" % tid)
+        label = "%s · %s%s" % (emp_name, raw_name, tombstones.DELETED_MARK)
+        masked = str(tomb.get("extra") or "")
+        if masked:
+            label += " · " + masked
+        tokens.append({"id": tid, "label": label, "deleted": True})
+    channels = [
+        {"id": int(c["id"]), "name": c["name"], "deleted": False}
+        for c in db.query("SELECT id, name FROM channels ORDER BY id")
+    ]
+    for cid, tomb in sorted(_deleted_entity_map(db, tombstones.CHANNEL).items()):
+        if not _has_logs_for(db, "channel_id", cid):
+            continue
+        raw_name = str(tomb.get("name") or "").strip() or ("渠道 #%d" % cid)
+        channels.append({"id": cid, "name": raw_name + tombstones.DELETED_MARK, "deleted": True})
     model_names: Set[str] = set()
     for name in _log_model_names(db):
         model_names.add(name)
@@ -1812,14 +2096,15 @@ def export_logs_csv(
     ]
     out_rows: List[List[Any]] = []
     for r in rows:
+        labels = _log_labels(r)
         out_rows.append([
             format_local(int(r["created_at"]), tz_offset, "%Y-%m-%d %H:%M:%S"),
-            r.get("employee_name") or r.get("employee_username") or "",
-            r.get("employee_username") or "",
-            mask_key(r.get("token_key") or ""),
+            labels["employee_name"] or labels["employee_username"] or "",
+            labels["employee_username"] or "",
+            labels["token_masked_key"],
             r.get("model_name") or "",
             r.get("upstream_model") or "",
-            r.get("channel_name") or "",
+            labels["channel_name"] or "",
             "成功" if int(r.get("status") or 0) == 1 else "失败",
             int(r.get("prompt_tokens") or 0),
             int(r.get("completion_tokens") or 0),
