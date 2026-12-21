@@ -115,8 +115,8 @@ def _token_payloads(db: Database, rows: Sequence[Dict[str, Any]]) -> List[Dict[s
                 calls[tid] = int(r["calls"] or 0)
         ph = ",".join("?" for _ in ids)
         for r in db.query(
-            "SELECT token_id AS tid, MAX(created_at) AS last_ts FROM logs "
-            "WHERE token_id IN (%s) GROUP BY token_id" % ph,
+            "SELECT t.id AS tid, (SELECT MAX(l.created_at) FROM logs l WHERE l.token_id = t.id) AS last_ts "
+            "FROM tokens t WHERE t.id IN (%s)" % ph,
             ids,
         ):
             if r["last_ts"] is not None:

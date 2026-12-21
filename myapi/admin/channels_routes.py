@@ -227,10 +227,11 @@ def _channel_payloads(db: Database, rows: Sequence[Dict[str, Any]]) -> List[Dict
     stats: Dict[int, Dict[str, Any]] = {}
     usage_counts: Dict[int, int] = {}
     for r in db.query(
-        "SELECT channel_id AS cid, COUNT(*) AS cnt FROM logs WHERE channel_id IN (%s) GROUP BY channel_id" % ph,
+        "SELECT c.id AS cid, EXISTS(SELECT 1 FROM logs l WHERE l.channel_id = c.id) AS has_usage "
+        "FROM channels c WHERE c.id IN (%s)" % ph,
         ids,
     ):
-        usage_counts[int(r["cid"])] = int(r["cnt"] or 0)
+        usage_counts[int(r["cid"])] = 1 if r["has_usage"] else 0
     for r in db.query(
         "SELECT channel_id AS cid, COUNT(*) AS calls, COALESCE(SUM(quota),0) AS spend_q, "
         "COALESCE(SUM(prompt_tokens + completion_tokens + cache_read_tokens),0) AS tokens "

@@ -407,6 +407,63 @@ def _filters_have_log_scope(filters: Dict[str, Any]) -> bool:
     return filters["token_id"] is not None or filters["channel_id"] is not None or bool(filters["model"])
 
 
+def _last_active_by_user(db: Database, user_ids: Sequence[int]) -> Dict[int, int]:
+    """Last log timestamp per user, using the (user_id, created_at) index.
+
+    A correlated MAX() per user is an index-only seek; the previous
+    ``WHERE user_id IN (...) GROUP BY user_id`` + MAX() form made SQLite walk
+    every log row of every user, which took 4-6 s on the 88k-row production
+    database whenever pages were not cached.
+    """
+    ids = [int(x) for x in user_ids]
+    if not ids:
+        return {}
+    rows = db.query(
+        "SELECT u.id AS uid, (SELECT MAX(l.created_at) FROM logs l WHERE l.user_id = u.id) AS last_ts "
+        "FROM users u WHERE u.id IN (%s) ORDER BY u.id" % _uid_list_placeholders(ids),
+        ids,
+    )
+    return {int(r["uid"]): int(r["last_ts"]) for r in rows if r["last_ts"] is not None}
+
+
+def _log_model_names(db: Database) -> List[str]:
+    """Distinct non-empty model names in logs via an index skip-scan.
+
+    Recursive ``MIN(name) ... WHERE name > previous`` over
+    ``idx_logs_model_created(model_name, created_at)`` visits only one index
+    entry per distinct model.  ``SELECT DISTINCT model_name`` scanned the whole
+    covering index (88k entries) and took ~8-10 s under NAS disk contention.
+    """
+    rows = db.query(
+        "WITH RECURSIVE m(name) AS ("
+        " SELECT (SELECT MIN(model_name) FROM logs WHERE model_name <> '')"
+        " UNION ALL"
+        " SELECT (SELECT MIN(l.model_name) FROM logs l WHERE l.model_name > m.name AND l.model_name <> '')"
+        " FROM m WHERE m.name IS NOT NULL"
+        ") SELECT name FROM m WHERE name IS NOT NULL ORDER BY name"
+    )
+    out: List[str] = []
+    for r in rows:
+        name = r.get("name")
+        if name:
+            out.append(str(name))
+    return out
+
+
+def log_model_counts(db: Database) -> Dict[str, int]:
+    """Log row counts per distinct model_name (index-friendly).
+
+    ``SELECT model_name, COUNT(*) FROM logs GROUP BY model_name`` scanned the
+    whole covering index (5-9 s on production); the skip-scan + per-name
+    COUNT with the equality range on the same index takes ~0.01 s once warm.
+    """
+    counts: Dict[str, int] = {}
+    for name in _log_model_names(db):
+        cnt = db.scalar("SELECT COUNT(*) FROM logs WHERE model_name = ?", (name,), default=0)
+        counts[name] = int(cnt or 0)
+    return counts
+
+
 def _log_where(
     user_ids: Sequence[int],
     start_ts: int,
@@ -627,14 +684,7 @@ def get_dashboard(db: Database, params: Dict[str, Any], now: Optional[int] = Non
     period_by_user = {int(r["uid"]): r for r in period_rows}
 
     # Last activity across all history for all eligible users.
-    last_active: Dict[int, int] = {}
-    if eligible_ids:
-        rows = db.query(
-            "SELECT l.user_id AS uid, MAX(l.created_at) AS last_ts FROM logs l "
-            "WHERE l.user_id IN (%s) GROUP BY l.user_id" % _uid_list_placeholders(eligible_ids),
-            [int(x) for x in eligible_ids],
-        )
-        last_active = {int(r["uid"]): int(r["last_ts"]) for r in rows if r["last_ts"] is not None}
+    last_active = _last_active_by_user(db, eligible_ids)
 
     days = rng["days"]
     day_list = list(iter_days(rng["start"], rng["end"]))
@@ -1084,8 +1134,8 @@ def _filters_meta(
     for row in db.query("SELECT model_name FROM models ORDER BY id"):
         if row.get("model_name"):
             model_names.add(str(row["model_name"]))
-    for row in db.query("SELECT DISTINCT model_name FROM logs WHERE model_name <> ''"):
-        model_names.add(str(row["model_name"]))
+    for name in _log_model_names(db):
+        model_names.add(name)
     models_list = [{"name": name} for name in sorted(model_names)]
     return {
         "employees": employees,
@@ -1388,17 +1438,13 @@ def get_employees(db: Database, params: Dict[str, Any], now: Optional[int] = Non
             user_ids + [month_start, today_end],
         ):
             month_map[int(row["uid"])] = row
+        last_active = _last_active_by_user(db, user_ids)
         for row in db.query(
-            "SELECT user_id AS uid, MAX(created_at) AS last_ts FROM logs WHERE user_id IN (%s) GROUP BY user_id" % ph,
+            "SELECT u.id AS uid, EXISTS(SELECT 1 FROM logs l WHERE l.user_id = u.id) AS has_usage "
+            "FROM users u WHERE u.id IN (%s)" % ph,
             user_ids,
         ):
-            if row["last_ts"] is not None:
-                last_active[int(row["uid"])] = int(row["last_ts"])
-        for row in db.query(
-            "SELECT user_id AS uid, COUNT(*) AS cnt FROM logs WHERE user_id IN (%s) GROUP BY user_id" % ph,
-            user_ids,
-        ):
-            usage_counts[int(row["uid"])] = int(row["cnt"] or 0)
+            usage_counts[int(row["uid"])] = 1 if row["has_usage"] else 0
         for row in db.query(
             "SELECT user_id AS uid, COUNT(*) AS cnt, COALESCE(SUM(CASE WHEN status=1 THEN 1 ELSE 0 END),0) AS active_cnt "
             "FROM tokens WHERE user_id IN (%s) GROUP BY user_id" % ph,
@@ -1595,8 +1641,8 @@ def _logs_filter_meta(db: Database) -> Dict[str, Any]:
         })
     channels = [{"id": int(c["id"]), "name": c["name"]} for c in db.query("SELECT id, name FROM channels ORDER BY id")]
     model_names: Set[str] = set()
-    for r in db.query("SELECT DISTINCT model_name FROM logs WHERE model_name <> '' ORDER BY model_name"):
-        model_names.add(str(r["model_name"]))
+    for name in _log_model_names(db):
+        model_names.add(name)
     return {
         "employees": employees,
         "tokens": tokens,

@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Body, Depends, Request
 
-from .. import billing, channels as channel_models, defaults, model_registry, pricing_presets
+from .. import analytics, billing, channels as channel_models, defaults, model_registry, pricing_presets
 from ..auth import get_current_admin
 from ..db import Database, get_quota_per_unit, get_timezone_offset
 from ..errors import ApiError
@@ -441,8 +441,7 @@ def list_models(
     channel_rows = db.query("SELECT * FROM channels ORDER BY id")
     counts: Dict[str, int] = {}
     if rows:
-        for r in db.query("SELECT model_name, COUNT(*) AS cnt FROM logs GROUP BY model_name"):
-            counts[str(r["model_name"] or "")] = int(r["cnt"] or 0)
+        counts = analytics.log_model_counts(db)
     items = [_item(db, row, manifest, channel_rows, counts.get(str(row.get("model_name") or ""), 0)) for row in rows]
     return {"items": items, "meta": manifest["meta"]}
 
