@@ -48,7 +48,7 @@ MyAPI 是一个可自托管的 AI API 网关与团队用量管理系统，面向
    docker compose up -d --build
    ```
 
-5. 浏览器访问 `http://localhost:3001`（端口由 `.env` 的 `MYAPI_HOST_PORT` 控制；容器内始终监听 3001）。
+5. 浏览器访问 `http://localhost:3000`。Compose 使用 `network_mode: host`，应用直接监听宿主机 `3000` 端口（不经过 Docker 端口映射，`allow_ips` 等可按真实客户端 IP 判断）；启动前请确认宿主机 `3000` 端口空闲。
 6. 使用 `MYAPI_ADMIN_USERNAME`（默认 `root`）与设置的密码登录管理后台。首次登录后，在「模型管理」「渠道」「员工与额度」「令牌」中完成基础配置。
 
 常用命令：
@@ -77,7 +77,7 @@ cp .env.example .env
 python run.py
 ```
 
-默认监听 `0.0.0.0:3001`；可通过 `.env` 的 `MYAPI_HOST`、`MYAPI_PORT` 或 `python run.py --host 127.0.0.1 --port 3001` 调整。
+示例 `.env` 已配置 `MYAPI_PORT=3000`，`python run.py` 读取 `.env` 后监听 `0.0.0.0:3000`；可通过 `.env` 的 `MYAPI_HOST`、`MYAPI_PORT` 或 `python run.py --host 127.0.0.1 --port 3000` 调整（未配置 `MYAPI_PORT` 时默认 `3001`）。
 
 ### 配置说明
 
@@ -88,7 +88,7 @@ python run.py
 | `MYAPI_ENV` | `production`（默认）或 `development`；生产模式拒绝加载演示数据库 |
 | `MYAPI_SECRET_KEY` | 会话与加密用随机密钥；生产必须使用独立强随机值，不要复用或提交到仓库 |
 | `MYAPI_ADMIN_USERNAME` / `MYAPI_ADMIN_PASSWORD` | 空库首次启动时创建管理员的凭据 |
-| `MYAPI_HOST_PORT` | Docker Compose 映射到宿主机的端口（默认 3001） |
+| `MYAPI_PORT` | 应用监听端口（`.env.example` 与 Compose 中为 `3000`，host 网络直接监听宿主机 3000；未配置时代码默认 3001） |
 | `MYAPI_DATA_DIR` / `MYAPI_DB_PATH` / `MYAPI_BACKUP_DIR` | 数据目录、SQLite 数据库与备份目录 |
 | `MYAPI_COOKIE_SECURE` / `MYAPI_TRUST_PROXY` | HTTPS 会话 Cookie 与可信反向代理设置 |
 | `MYAPI_TIMEZONE_OFFSET` | 时区偏移（小时，默认 8） |
