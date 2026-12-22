@@ -260,9 +260,11 @@ function modelCardHtml(model) {
     : `<div class="adm-model-lock-note" title="${esc(deleteReason)}">${icon('lock', 12)}<span>不可删除：${esc(deleteReason)}</span></div>`;
   const summaryText = pricing.priceSummary || (pricing.mode === 'custom' ? '自定义计费表达式' : (pricing.expression || '使用默认兜底表达式'));
   const exprText = pricing.mode === 'custom' ? (pricing.customExpression || pricing.expression || '') : '';
-  // 近 5 分钟性能：流式成功调用的平均首字 TTFT + 输出吞吐 TPS（非流式无独立首字，不计入 TTFT）。
-  const recent = (model.recent_5m && typeof model.recent_5m === 'object') ? model.recent_5m : {};
+  // 近期性能：最近 10 次调用的平均首字 TTFT + 输出吞吐 TPS（仅成功调用计入指标；非流式无独立首字，不计入 TTFT）。
+  const recent = (model.recent_perf && typeof model.recent_perf === 'object') ? model.recent_perf : {};
+  const rLimit = Math.max(1, Math.round(num(recent.sample_limit, 10)));
   const rCalls = Math.max(0, Math.round(num(recent.calls)));
+  const rOk = Math.max(0, Math.round(num(recent.ok_calls)));
   const rTtftRaw = recent.avg_ttft_ms;
   const rTtft = rTtftRaw !== null && rTtftRaw !== undefined && Number.isFinite(Number(rTtftRaw)) ? Number(rTtftRaw) : null;
   const rTpsRaw = recent.tps;
@@ -271,18 +273,18 @@ function modelCardHtml(model) {
   const rTpsN = Math.max(0, Math.round(num(recent.tps_samples)));
   const rTtftText = rTtft === null ? '—' : (rTtft >= 1000 ? `${(rTtft / 1000).toFixed(2)} s` : `${Math.round(rTtft)} ms`);
   const rTpsText = rTps === null ? '—' : `${rTps.toFixed(1)} tps`;
-  const perfHtml = `<div class="adm-model-perf" aria-label="近 5 分钟模型性能">
+  const perfHtml = `<div class="adm-model-perf" aria-label="近期模型性能">
       <div class="adm-model-perf-head">
-        <span class="adm-model-perf-k">${icon('activity', 13)}<span>近 5 分钟性能</span></span>
-        <span class="adm-model-perf-calls">${rCalls ? `${esc(formatNumber(rCalls))} 次成功调用` : '暂无成功调用'}</span>
+        <span class="adm-model-perf-k">${icon('activity', 13)}<span>近期性能</span></span>
+        <span class="adm-model-perf-calls">${rCalls ? `最近 ${esc(formatNumber(rCalls))} 次调用${rOk === rCalls ? '' : `（成功 ${esc(formatNumber(rOk))} 次）`}` : '暂无调用'}</span>
       </div>
       <div class="adm-model-perf-row">
-        <div class="adm-model-perf-cell" title="平均首字 TTFT：仅统计近 5 分钟内的流式成功调用（${rTtftN} 条样本）；非流式没有独立首字时间，不计入">
+        <div class="adm-model-perf-cell" title="平均首字 TTFT：取最近 ${rLimit} 次调用，仅统计其中成功的流式调用（${rTtftN} 条样本）；非流式没有独立首字时间，不计入">
           <span class="adm-model-perf-name">平均首字 TTFT</span>
           <b class="adm-model-perf-val">${esc(rTtftText)}</b>
           <span class="adm-model-perf-sub">${rTtftN ? `流式样本 ${esc(formatNumber(rTtftN))} 条` : '暂无可统计样本'}</span>
         </div>
-        <div class="adm-model-perf-cell" title="输出吞吐 TPS：输出 Tokens ÷ 生成耗时；流式扣除首字耗时，非流式按总耗时；${rTpsN} 条有效样本">
+        <div class="adm-model-perf-cell" title="输出吞吐 TPS：输出 Tokens ÷ 生成耗时；流式扣除首字耗时（use_time − first_token_ms），非流式按总耗时；取自最近 ${rLimit} 次调用中成功的有效样本 ${rTpsN} 条">
           <span class="adm-model-perf-name">吞吐 TPS</span>
           <b class="adm-model-perf-val">${esc(rTpsText)}</b>
           <span class="adm-model-perf-sub">${rTpsN ? `有效样本 ${esc(formatNumber(rTpsN))} 条` : '暂无可统计样本'}</span>
@@ -840,7 +842,7 @@ function openModelForm(model = null) {
       </div>
       <div class="adm-channel-bind-list" data-field="channels" role="group" aria-label="渠道绑定">${bindRows}</div>
       <div id="adm-bind-mismatch" aria-live="polite"></div>
-      <p class="field-hint adm-bind-prop-hint">启用后会出现在令牌可选列表；允许全部模型的令牌自动包含此模型，受限令牌需到令牌页勾选</p>
+      <p class="field-hint adm-bind-prop-hint">启用后会出现在令牌可选列表；已开启「限制可用模型」的令牌不会自动加入新模型，需要到令牌页手动勾选</p>
       <p class="field-hint">上游模型为发往渠道的真实模型名；可点击渠道行内「获取上游模型」从上游实时拉取后下拉选择，也可直接输入</p>` : ''}
       <p class="field-error" data-error-for="channels" role="alert"></p>
     </section>`;
@@ -1299,10 +1301,8 @@ function openModelForm(model = null) {
 
       try {
         const resp = await api(isEdit ? `/api/admin/models/${Number(model.id)}` : '/api/admin/models', { method: isEdit ? 'PATCH' : 'POST', body: payload });
-        const updatedTokens = num(resp && resp.tokens_updated);
         const actionLabel = isEdit ? '模型已更新' : '模型已创建';
         let okMessage = actionLabel;
-        if (updatedTokens > 0) okMessage += `，并自动加入 ${formatNumber(updatedTokens)} 个全模型令牌`;
         if (isEdit || channelsPayload.length > 0 || enabledWildcard) okMessage += '，渠道映射已同步';
         handle.close();
         toast(okMessage, 'success');

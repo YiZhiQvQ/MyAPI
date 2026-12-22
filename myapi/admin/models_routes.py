@@ -156,8 +156,8 @@ def _item(
         # Fields stay for API compatibility; only the UI's generic guard uses them.
         "can_delete": True,
         "delete_block_reason": None,
-        # Last-5-minute live performance (TTFT / output TPS) for the model card.
-        "recent_5m": recent if recent is not None else analytics.empty_model_perf(),
+        # Recent performance: average over the latest 10 calls (TTFT / output TPS).
+        "recent_perf": recent if recent is not None else analytics.empty_model_perf(),
     }
 
 
@@ -168,8 +168,9 @@ def _item_by_id(db: Database, model_id: int, now: Optional[int] = None) -> Dict[
     manifest = _manifest(db, now=now)
     channel_rows = db.query("SELECT * FROM channels ORDER BY id")
     log_count = int(db.scalar("SELECT COUNT(*) FROM logs WHERE model_name=?", (row["model_name"],), default=0) or 0)
-    perf = analytics.recent_model_perf(db, now=manifest["now"])
-    return _item(db, row, manifest, channel_rows, log_count, recent=perf.get(str(row.get("model_name") or "")))
+    name = str(row.get("model_name") or "")
+    perf = analytics.recent_model_perf(db, [name])
+    return _item(db, row, manifest, channel_rows, log_count, recent=perf.get(name))
 
 
 def _parse_model_name(value: Any) -> str:
@@ -406,7 +407,7 @@ def list_models(
     counts: Dict[str, int] = {}
     if rows:
         counts = analytics.log_model_counts(db)
-    perf = analytics.recent_model_perf(db, now=manifest["now"]) if rows else {}
+    perf = analytics.recent_model_perf(db, [str(row.get("model_name") or "") for row in rows]) if rows else {}
     items = [
         _item(
             db, row, manifest, channel_rows,
@@ -456,9 +457,6 @@ def create_model(
             expressions.pop(model_name, None)
         else:
             expressions[model_name] = pricing["expression"]
-        known_before = [
-            str(r["model_name"]) for r in _rows(conn, "SELECT model_name FROM models ORDER BY id")
-        ]
         channel_updates = _plan_channel_additions(model_name, bindings)
         try:
             cur = conn.execute(
@@ -474,9 +472,9 @@ def create_model(
         _apply_channel_updates(conn, channel_updates, stamp)
         if expressions != cfg["expressions"]:
             _store_expressions(conn, expressions, stamp)
-        tokens_updated = model_registry.append_models_to_all_tokens(
-            conn, [model_name] if enabled else [], known_before
-        )
+        # v1.4.3: enabling model restrictions is an explicit whitelist.  A new
+        # model is never auto-added to tokens that have limits enabled.
+        tokens_updated = 0
         channel_ids = [int(b["channel"]["id"]) for b in bindings]
 
     audit(
@@ -509,7 +507,6 @@ def update_model(
     stamp = _now()
     fields: List[str] = []
     tokens_updated = 0
-    enabling = False
     changed = False
     model_name = ""
 
@@ -587,17 +584,7 @@ def update_model(
                     "model_requires_channel",
                 )
 
-        enabling = new_enabled and not old_enabled
-        baseline: List[str] = []
-        if enabling:
-            all_rows = _rows(conn, "SELECT model_name, enabled FROM models ORDER BY id")
-            enabled_before = [str(r["model_name"]) for r in all_rows if int(r.get("enabled") or 0) == 1]
-            known_before = [str(r["model_name"]) for r in all_rows]
-            # If every previous model is disabled, measure "all models" against
-            # the known names minus the model being enabled.
-            baseline = enabled_before if enabled_before else [n for n in known_before if n != model_name]
-
-        changed = bool(fields or expressions_update is not None or channel_updates or enabling)
+        changed = bool(fields or expressions_update is not None or channel_updates)
         if sets:
             conn.execute(
                 "UPDATE models SET " + ", ".join(sets) + " WHERE id=?",
@@ -607,8 +594,8 @@ def update_model(
             _apply_channel_updates(conn, channel_updates, stamp)
         if expressions_update is not None:
             _store_expressions(conn, expressions_update, stamp)
-        if enabling:
-            tokens_updated = model_registry.append_models_to_all_tokens(conn, [model_name], baseline)
+        # v1.4.3: (re-)enabling a model never adds it to restricted tokens.
+        tokens_updated = 0
 
     if changed:
         audit(
@@ -633,20 +620,11 @@ def delete_model(
 
     auto_disabled_channels: List[Dict[str, Any]] = []
     auto_disabled_tokens: List[Dict[str, Any]] = []
-    unrestricted_tokens: List[Dict[str, Any]] = []
     with db.transaction() as conn:
         found = _rows(conn, "SELECT * FROM models WHERE id=?", (model_id,))
         if not found:
             raise ApiError(404, "模型不存在", "model_not_found")
         model_name = str(found[0].get("model_name") or "")
-        known_models = {
-            str(r.get("model_name") or "")
-            for r in _rows(conn, "SELECT model_name FROM models ORDER BY id")
-            if r.get("model_name")
-        }
-        # Tokens imported with an explicit whitelist are recorded here and never
-        # auto-extended, even if their whitelist covers every current model.
-        strict_ids = model_registry.strict_limit_token_ids(conn)
         channel_rows = _rows(conn, "SELECT * FROM channels ORDER BY id")
         all_token_rows = _rows(
             conn,
@@ -707,24 +685,12 @@ def delete_model(
                 continue
             remaining = [n for n in limits if n != model_name]
             if not remaining and int(tok.get("model_limits_enabled") or 0) == 1:
-                if (
-                    "*" not in limits
-                    and int(tok["id"]) not in strict_ids
-                    and known_models.issubset(set(limits))
-                ):
-                    # "All models" token: it is auto-extended with every new
-                    # model (strict imported whitelists are excluded above), so
-                    # after deleting the last one it becomes unrestricted —
-                    # same intent.  Flip the flag explicitly so the UI shows 不限
-                    # instead of an inconsistent enabled+empty state.
-                    unrestricted_tokens.append({"id": int(tok["id"]), "name": str(tok.get("name") or "")})
-                    continue
-                # A genuinely restricted token (its limits were a strict
-                # subset of the catalogue).  Removing the name would leave
-                # enabled=1 + empty limits, which this product treats as
-                # *unrestricted* — never widen access silently.  Keep the
-                # (now dangling) limit and disable the token until an
-                # administrator adjusts its model limits and re-enables it.
+                # v1.4.3: model restrictions are always an explicit whitelist
+                # (new models are never auto-appended), so a token left with no
+                # allowed model must NOT be widened: enabled=1 + empty limits
+                # means "unrestricted" here.  Keep the (now dangling) limit and
+                # disable the token until an administrator adjusts its model
+                # limits and re-enables it.
                 if int(tok.get("status") or 0) == 1:
                     auto_disabled_tokens.append({"id": int(tok["id"]), "name": str(tok.get("name") or "")})
                 continue
@@ -745,11 +711,6 @@ def delete_model(
                 "UPDATE tokens SET status=2, auto_disabled=0, updated_at=? WHERE id=?",
                 (stamp, item["id"]),
             )
-        for item in unrestricted_tokens:
-            conn.execute(
-                "UPDATE tokens SET model_limits_enabled=0, model_limits='', updated_at=? WHERE id=?",
-                (stamp, item["id"]),
-            )
         if expressions_changed:
             _store_expressions(conn, expressions, stamp)
         conn.execute("DELETE FROM models WHERE id=?", (model_id,))
@@ -763,7 +724,6 @@ def delete_model(
             "tokens_updated": len(token_updates),
             "disabled_channels": [i["id"] for i in auto_disabled_channels],
             "disabled_tokens": [i["id"] for i in auto_disabled_tokens],
-            "unrestricted_tokens": [i["id"] for i in unrestricted_tokens],
             "billing_removed": expressions_changed,
         },
         ip=request_ip(request),
@@ -782,13 +742,6 @@ def delete_model(
             {"reason": "model_delete", "model_id": model_id, "model_name": model_name},
             ip=request_ip(request),
         )
-    for item in unrestricted_tokens:
-        audit(
-            db, admin, "token.auto_unrestricted", "token", item["id"],
-            "模型「%s」已删除，原「全模型」令牌「%s」转为不限模型" % (model_name, item["name"]),
-            {"reason": "model_delete", "model_id": model_id, "model_name": model_name},
-            ip=request_ip(request),
-        )
     def _join_names(items: List[Dict[str, Any]]) -> str:
         names = [i["name"] or ("#%d" % i["id"]) for i in items]
         if len(names) > 5:
@@ -800,15 +753,11 @@ def delete_model(
         message += "；已自动停用失去全部模型的渠道：%s" % _join_names(auto_disabled_channels)
     if auto_disabled_tokens:
         message += "；已自动停用仅允许该模型的令牌：%s" % _join_names(auto_disabled_tokens)
-    if unrestricted_tokens:
-        message += "；%d 个原「全模型」令牌已改为不限模型" % len(unrestricted_tokens)
     result: Dict[str, Any] = {"ok": True, "message": message}
     if auto_disabled_channels:
         result["disabled_channels"] = auto_disabled_channels
     if auto_disabled_tokens:
         result["disabled_tokens"] = auto_disabled_tokens
-    if unrestricted_tokens:
-        result["unrestricted_tokens"] = unrestricted_tokens
     return result
 
 

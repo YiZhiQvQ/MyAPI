@@ -119,52 +119,6 @@ def suppressed_auto_model_names(obj: Any) -> Set[str]:
     return {str(item).strip() for item in raw if str(item or "").strip()}
 
 
-def append_models_to_all_tokens(
-    obj: Any,
-    new_names: Iterable[str],
-    baseline: Iterable[str],
-) -> int:
-    """Append new model names to tokens that represented "all models".
-
-    A token qualifies when ``model_limits_enabled=1`` and its limit set contains
-    every name in ``baseline`` (the "all models" intent before the new names
-    appeared). Tokens with
-    ``*``, empty limits, or a partial subset are left untouched. Returns the
-    number of token rows updated.
-    """
-    additions_all: List[str] = []
-    for raw in new_names:
-        name = str(raw or "").strip()
-        if name and name != "*" and name not in additions_all:
-            additions_all.append(name)
-    prev = [str(n).strip() for n in baseline if str(n or "").strip() and str(n).strip() != "*"]
-    if not additions_all or not prev:
-        return 0
-    prev_set = set(prev)
-    strict_ids = strict_limit_token_ids(obj)
-    rows = _select(obj, "SELECT id, model_limits FROM tokens WHERE model_limits_enabled=1 ORDER BY id")
-    changed = 0
-    for row in rows:
-        if int(row["id"]) in strict_ids:
-            continue
-        current = parse_limit_names(row.get("model_limits"))
-        current_set = set(current)
-        if "*" in current_set:
-            continue
-        if not current_set or not prev_set.issubset(current_set):
-            continue
-        additions = [name for name in additions_all if name not in current_set]
-        if not additions:
-            continue
-        _exec(
-            obj,
-            "UPDATE tokens SET model_limits=? WHERE id=?",
-            (",".join(current + additions), int(row["id"])),
-        )
-        changed += 1
-    return changed
-
-
 def _billing_expressions(obj: Any) -> Dict[str, str]:
     """Read billing.expressions with the same fallback rules as get_billing_config."""
     fallback = {defaults.DEFAULT_MODEL_NAME: defaults.DEFAULT_BILLING_EXPR_MODEL}
@@ -187,21 +141,19 @@ def _billing_expressions(obj: Any) -> Dict[str, str]:
 
 
 def ensure_model_catalogue(db: Database, now: Optional[int] = None) -> Dict[str, Any]:
-    """Auto-register channel/billing model names and extend "all" tokens.
+    """Auto-register channel/billing model names.
 
     Idempotent. Never deletes models or changes existing rows; newly registered
     rows are enabled/visible with display_name=model_name. ``*`` is ignored.
+    Since v1.4.3 it never touches tokens: model restrictions are explicit
+    whitelists, so new models are NOT appended to restricted tokens.
     """
     stamp = int(now) if now is not None else now_ts()
     skipped_invalid: List[str] = []
     registered: List[str] = []
-    tokens_updated = 0
     with db.transaction() as conn:
         existing_rows = _select(conn, "SELECT * FROM models ORDER BY id")
         existing = {str(r["model_name"]): r for r in existing_rows if r.get("model_name") is not None}
-        # New models must extend "all models" intent measured against every known
-        # model name before registration (including disabled models).
-        known_before = list(existing.keys())
         suppressed = suppressed_auto_model_names(conn)
 
         candidates: List[Tuple[str, str]] = []
@@ -244,33 +196,11 @@ def ensure_model_catalogue(db: Database, now: Optional[int] = None) -> Dict[str,
             row = _select(conn, "SELECT model_name FROM models WHERE model_name=?", (name,))
             if row:
                 registered.append(name)
-        if registered:
-            tokens_updated = append_models_to_all_tokens(conn, registered, known_before)
     return {
         "registered": registered,
-        "tokens_updated": tokens_updated,
+        "tokens_updated": 0,  # kept for API compatibility; restrictions are explicit since v1.4.3
         "skipped_invalid": skipped_invalid,
     }
-
-
-def all_model_token_ids(obj: Any, model_name: str, baseline: Iterable[str]) -> List[int]:
-    """Token ids that currently mean "all models" and lack ``model_name``."""
-    prev = [str(n).strip() for n in baseline if str(n or "").strip() and str(n).strip() != "*"]
-    if not prev:
-        return []
-    prev_set = set(prev)
-    strict_ids = strict_limit_token_ids(obj)
-    rows = _select(obj, "SELECT id, model_limits FROM tokens WHERE model_limits_enabled=1 ORDER BY id")
-    out: List[int] = []
-    for row in rows:
-        if int(row["id"]) in strict_ids:
-            continue
-        current = set(parse_limit_names(row.get("model_limits")))
-        if "*" in current or not current or not prev_set.issubset(current):
-            continue
-        if model_name not in current:
-            out.append(int(row["id"]))
-    return out
 
 
 def model_bindings(

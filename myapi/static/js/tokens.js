@@ -961,7 +961,7 @@ function openTokenForm(item = null) {
             </div>
             ${modelList.length ? `<div class="tok-chips" role="group" aria-label="选择允许的模型">${modelChips}</div>` : ''}
           </div>
-          <p class="field-hint tok-models-hint">模型列表来自模型管理；新建模型后，默认全模型令牌会自动包含</p>
+          <p class="field-hint tok-models-hint">模型列表来自模型管理；开启「限制可用模型」后仅可使用勾选的模型，之后新建的模型不会自动加入，需要时请回来勾选</p>
         </div>
         <p class="field-error" data-error-for="model_limits" role="alert"></p>
       </div>
