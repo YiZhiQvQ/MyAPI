@@ -27,11 +27,12 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import auth, channels, defaults, token_budgets, usage
+from . import auth, budgets, channels, defaults, token_budgets, usage
 from .db import get_timezone_offset, get_quota_per_unit
 from .endpoints import ANTHROPIC_PATH, OPENAI_PATH
 from .protocol_errors import (
     budget_error_response as _budget_error_response,
+    budget_rule_error_response as _budget_rule_error_response,
     budget_unavailable_response as _budget_unavailable_response,
     concurrency_error_response as _concurrency_error_response,
     error_response as _error_response,
@@ -306,6 +307,8 @@ class _BudgetReservations:
         ttl: float,
         now_ts_value: Optional[int] = None,
         require_subscription: bool = True,
+        is_admin: bool = False,
+        tz_offset: Optional[int] = None,
     ) -> Dict[str, Any]:
         uid = int(user_id)
         now_epoch = int(now_ts_value) if now_ts_value is not None else int(time.time())
@@ -316,68 +319,144 @@ class _BudgetReservations:
             self._ensure_table(db)
             with db.transaction() as conn:
                 conn.execute("DELETE FROM quota_reservations WHERE expires_at<=?", (now_epoch,))
-                sub = conn.execute(
-                    "SELECT id, amount_total, amount_used, quota_reset_period, last_reset_at "
-                    "FROM user_subscriptions WHERE user_id=? AND status=1 "
-                    "AND start_time<=? AND (end_time=0 OR end_time>?) "
-                    "ORDER BY id DESC LIMIT 1",
-                    (uid, now_epoch, now_epoch),
-                ).fetchone()
-                if sub is None:
-                    if require_subscription:
-                        # Policy: non-admin employees must have an active
-                        # subscription; no sub means no budget gate would apply.
+                # v1.4.5: flexible member/global budget rules.  When any
+                # applicable rule exists it becomes the primary source of truth.
+                # A non-admin member with NO member rules keeps the legacy
+                # subscription budget as an extra constraint; when no flexible
+                # rule applies at all, the legacy gate is used alone (rollback /
+                # pre-migration compatibility).
+                def _legacy_budget(req_sub: bool) -> Dict[str, Any]:
+                    sub = conn.execute(
+                        "SELECT id, amount_total, amount_used, quota_reset_period, last_reset_at "
+                        "FROM user_subscriptions WHERE user_id=? AND status=1 "
+                        "AND start_time<=? AND (end_time=0 OR end_time>?) "
+                        "ORDER BY id DESC LIMIT 1",
+                        (uid, now_epoch, now_epoch),
+                    ).fetchone()
+                    if sub is None:
+                        if req_sub:
+                            # Policy: non-admin employees must have an active
+                            # subscription; no sub means no budget gate would apply.
+                            return {
+                                "allowed": False, "error": "no_active_subscription",
+                                "limit": 0, "used": 0, "held": 0, "available_before": 0,
+                            }
                         return {
-                            "allowed": False, "error": "no_active_subscription",
-                            "limit": 0, "used": 0, "held": 0, "available_before": 0,
+                            "allowed": True, "reserved": 0, "partial": False, "bound": bound_i,
+                            "available_before": 0, "limit": 0, "used": 0, "held": 0,
+                            "applicable": False,
+                        }
+                    sub_id = int(sub["id"])
+                    limit = max(0, int(sub["amount_total"] or 0))
+                    used = max(0, int(sub["amount_used"] or 0))
+                    period = str(sub["quota_reset_period"] or "day").lower()
+                    if period not in ("never", ""):
+                        legacy_tz = _relay_conn_tz_offset(conn)
+                        start = period_start_ts(now_epoch, period, legacy_tz)
+                        try:
+                            last_reset = int(sub["last_reset_at"] or 0)
+                        except (TypeError, ValueError):
+                            last_reset = 0
+                        if last_reset < start:
+                            nxt = next_period_start_ts(now_epoch, period, legacy_tz)
+                            conn.execute(
+                                "UPDATE user_subscriptions SET amount_used=0, last_reset_at=?, "
+                                "next_reset_at=?, updated_at=? WHERE id=?",
+                                (start, nxt, now_epoch, sub_id),
+                            )
+                            used = 0
+                    if limit <= 0:
+                        if req_sub:
+                            return {
+                                "allowed": False, "error": "budget_unavailable",
+                                "limit": 0, "used": used, "held": 0, "available_before": 0,
+                            }
+                        # Admin exemption: an active subscription with a non-positive
+                        # limit does not block self-use/operations and holds nothing.
+                        return {
+                            "allowed": True, "reserved": 0, "partial": False, "bound": bound_i,
+                            "available_before": 0, "limit": 0, "used": used, "held": 0,
+                            "applicable": False,
+                        }
+                    held_row = conn.execute(
+                        "SELECT COALESCE(SUM(amount),0) FROM quota_reservations "
+                        "WHERE user_id=? AND expires_at>?",
+                        (uid, now_epoch),
+                    ).fetchone()
+                    held = int(held_row[0] or 0) if held_row is not None else 0
+                    available = max(0, limit - used - held)
+                    if available <= 0:
+                        return {
+                            "allowed": False, "error": "budget_exhausted", "limit": limit,
+                            "used": used, "held": held, "available_before": 0,
+                            "applicable": True,
                         }
                     return {
-                        "allowed": True, "reserved": 0, "partial": False, "bound": bound_i,
-                        "available_before": 0, "limit": 0, "used": 0, "held": 0,
+                        "allowed": True, "available": available, "limit": limit,
+                        "used": used, "held": held, "applicable": True,
                     }
-                sub_id = int(sub["id"])
-                limit = max(0, int(sub["amount_total"] or 0))
-                used = max(0, int(sub["amount_used"] or 0))
-                period = str(sub["quota_reset_period"] or "day").lower()
-                if period not in ("never", ""):
-                    tz_offset = _relay_conn_tz_offset(conn)
-                    start = period_start_ts(now_epoch, period, tz_offset)
-                    try:
-                        last_reset = int(sub["last_reset_at"] or 0)
-                    except (TypeError, ValueError):
-                        last_reset = 0
-                    if last_reset < start:
-                        nxt = next_period_start_ts(now_epoch, period, tz_offset)
-                        conn.execute(
-                            "UPDATE user_subscriptions SET amount_used=0, last_reset_at=?, "
-                            "next_reset_at=?, updated_at=? WHERE id=?",
-                            (start, nxt, now_epoch, sub_id),
-                        )
-                        used = 0
-                if limit <= 0:
-                    if require_subscription:
+
+                flexible = budgets.evaluate_request_budget_conn(
+                    conn,
+                    uid,
+                    is_admin=bool(is_admin),
+                    now=now_epoch,
+                    tz_offset=(
+                        int(tz_offset) if tz_offset is not None
+                        else _relay_conn_tz_offset(conn)
+                    ),
+                )
+                if flexible.get("active"):
+                    if not flexible.get("allowed"):
+                        rule = flexible.get("rule") or {}
                         return {
-                            "allowed": False, "error": "budget_unavailable",
-                            "limit": 0, "used": used, "held": 0, "available_before": 0,
+                            "allowed": False,
+                            "error": flexible.get("code") or "budget_exhausted",
+                            "rule": rule,
+                            "limit": int(rule.get("amount_quota") or 0),
+                            "used": int(rule.get("used_quota") or 0),
+                            "held": int(rule.get("held_quota") or 0),
+                            "available_before": 0,
                         }
-                    # Admin exemption: an active subscription with a non-positive
-                    # limit does not block self-use/operations and holds nothing.
+                    available = int(flexible.get("available") or 0)
+                    # v1.4.5 P1 fix: members without any member rule keep their
+                    # legacy subscription budget as an extra constraint even
+                    # when a global rule exists.  A member with member rules is
+                    # governed by those rules + global only (legacy is ignored).
+                    if not is_admin and not flexible.get("has_member_rules"):
+                        extra = _legacy_budget(False)
+                        if extra.get("error") == "budget_exhausted":
+                            return {
+                                k: extra[k]
+                                for k in ("allowed", "error", "limit", "used", "held", "available_before")
+                            }
+                        if extra.get("applicable") and extra.get("available") is not None:
+                            available = min(available, int(extra["available"]))
+                    reserved = min(available, bound_i)
+                    partial = available < bound_i
+                    conn.execute(
+                        "DELETE FROM quota_reservations WHERE request_id=?", (str(request_id),)
+                    )
+                    conn.execute(
+                        "INSERT INTO quota_reservations(request_id, user_id, amount, bound, expires_at, created_at) "
+                        "VALUES(?, ?, ?, ?, ?, ?)",
+                        (str(request_id), uid, int(reserved), bound_i, expires_at, now_epoch),
+                    )
                     return {
-                        "allowed": True, "reserved": 0, "partial": False, "bound": bound_i,
-                        "available_before": 0, "limit": 0, "used": used, "held": 0,
+                        "allowed": True, "reserved": int(reserved), "partial": bool(partial),
+                        "bound": bound_i, "available_before": available,
+                        "limit": available, "used": 0, "held": 0,
+                        "expires_at": expires_at, "budget_rule": flexible.get("rule"),
                     }
-                held_row = conn.execute(
-                    "SELECT COALESCE(SUM(amount),0) FROM quota_reservations "
-                    "WHERE user_id=? AND expires_at>?",
-                    (uid, now_epoch),
-                ).fetchone()
-                held = int(held_row[0] or 0) if held_row is not None else 0
-                available = max(0, limit - used - held)
-                if available <= 0:
+                legacy = _legacy_budget(bool(require_subscription))
+                if not legacy.get("allowed"):
                     return {
-                        "allowed": False, "error": "budget_exhausted", "limit": limit,
-                        "used": used, "held": held, "available_before": 0,
+                        k: legacy[k]
+                        for k in ("allowed", "error", "limit", "used", "held", "available_before")
                     }
+                if not legacy.get("applicable"):
+                    return {k: v for k, v in legacy.items() if k != "applicable"}
+                available = int(legacy["available"])
                 reserved = min(available, bound_i)
                 partial = available < bound_i
                 # Idempotent re-acquire for the same request_id (should not happen normally).
@@ -389,8 +468,9 @@ class _BudgetReservations:
                 )
                 return {
                     "allowed": True, "reserved": int(reserved), "partial": bool(partial),
-                    "bound": bound_i, "available_before": available, "limit": limit,
-                    "used": used, "held": held, "expires_at": expires_at,
+                    "bound": bound_i, "available_before": available,
+                    "limit": int(legacy["limit"]), "used": int(legacy["used"]),
+                    "held": int(legacy["held"]), "expires_at": expires_at,
                 }
         except Exception:
             logger.exception("budget reservation acquire failed")
@@ -406,6 +486,29 @@ class _BudgetReservations:
         except Exception:
             # TTL cleanup on a later acquire is the safety net.
             logger.debug("budget reservation release failed for %s (will expire by TTL)", request_id, exc_info=True)
+
+    def renew(self, db: Any, request_id: Any, ttl: float, now_ts_value: Optional[int] = None) -> bool:
+        """Extend an in-flight hold's expiry (heartbeat for long-running requests).
+
+        Without this, a request lasting longer than ``reservation_ttl_sec``
+        (default 1800 s) would lose its hold while still running and a
+        concurrent request could be admitted against the same remaining budget.
+        """
+        if db is None or request_id is None:
+            return False
+        current = int(now_ts_value) if now_ts_value is not None else int(time.time())
+        hold = max(1, int(math.ceil(float(ttl or 0))))
+        try:
+            self._ensure_table(db)
+            with db.transaction() as conn:
+                cur = conn.execute(
+                    "UPDATE quota_reservations SET expires_at=? WHERE request_id=?",
+                    (current + hold, str(request_id)),
+                )
+                return int(cur.rowcount or 0) > 0
+        except Exception:
+            logger.debug("budget reservation renew failed for %s", request_id, exc_info=True)
+            return False
 
     def snapshot(self, db: Any, user_id: Optional[int] = None) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
@@ -446,10 +549,74 @@ class _BudgetReservations:
 _budget_reservations = _BudgetReservations()
 
 
+def _start_reservation_renewal(
+    db: Any, reservation: Optional[Dict[str, Any]], ttl: float
+) -> None:
+    """Keep an in-flight budget hold alive for the whole duration of a long request.
+
+    The heartbeat task runs only while the request is alive; it is cancelled in
+    ``_release_reservation`` (completion / failure / task-done safety net).
+    """
+    if not reservation or not reservation.get("allowed") or not reservation.get("reserved"):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    stop = asyncio.Event()
+    reservation["_renew_stop"] = stop
+    interval = max(0.2, min(30.0, float(ttl or 0) / 3.0))
+
+    async def _beat() -> None:
+        try:
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=interval)
+                except asyncio.TimeoutError:
+                    pass
+                if stop.is_set():
+                    break
+                try:
+                    _budget_reservations.renew(db, reservation.get("request_id"), ttl)
+                except Exception:
+                    logger.debug("budget reservation heartbeat failed", exc_info=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.debug("budget reservation heartbeat crashed", exc_info=True)
+
+    task = loop.create_task(_beat())
+    reservation["_renew_task"] = task
+
+    def _consume(t: Any) -> None:
+        if not t.cancelled():
+            try:
+                t.exception()
+            except Exception:
+                pass
+
+    task.add_done_callback(_consume)
+
+
+def _stop_reservation_renewal(reservation: Optional[Dict[str, Any]]) -> None:
+    if not reservation:
+        return
+    stop = reservation.pop("_renew_stop", None)
+    if stop is not None:
+        try:
+            stop.set()
+        except Exception:
+            pass
+    task = reservation.pop("_renew_task", None)
+    if task is not None and not task.done():
+        task.cancel()
+
+
 def _release_reservation(reservation: Optional[Dict[str, Any]]) -> None:
     if not reservation or reservation.get("_released"):
         return
     reservation["_released"] = True
+    _stop_reservation_renewal(reservation)
     try:
         _budget_reservations.release(
             reservation.get("db"), reservation.get("user_id"), reservation.get("request_id")
@@ -2576,18 +2743,56 @@ async def _handle_relay(request: Request, protocol: str, factory_settings: Any) 
         logger.exception("get_budget_state failed")
         return _error_response(protocol, 500, "服务器内部错误，请稍后重试", "internal_error", request_id=request_id)
     is_admin = int(user.get("role") or 0) >= 100
-    has_subscription = bool(budget.get("has_subscription"))
-    budget_limit = int(budget.get("limit") or 0)
-    if not is_admin:
-        # Policy: non-admin employees must have an active subscription with a
-        # positive budget. Missing/disabled/expired subscriptions and limit<=0
-        # are rejected before mods/upstream; admins are exempt (self-use/ops).
-        if not has_subscription:
-            return _budget_unavailable_response(protocol, request_id, "no_active_subscription")
-        if budget_limit <= 0:
-            return _budget_unavailable_response(protocol, request_id, "budget_unavailable")
-    if has_subscription and budget_limit > 0 and int(budget.get("remaining") or 0) <= 0:
-        return _budget_error_response(protocol, request_id)
+    # v1.4.5: flexible member/global budget rules take precedence whenever any
+    # applicable rule exists.  With no rules at all the legacy subscription gate
+    # below still applies (old databases / rollback compatibility).
+    try:
+        flexible_budget = budgets.evaluate_request_budget(
+            db,
+            int(user["id"]),
+            is_admin=is_admin,
+            now=now,
+            tz_offset=_timezone_offset(db, app_settings),
+        )
+    except Exception:
+        logger.exception("flexible budget check failed")
+        return _error_response(protocol, 500, "服务器内部错误，请稍后重试", "internal_error", request_id=request_id)
+    if flexible_budget.get("active"):
+        if not flexible_budget.get("allowed"):
+            rule_code = str(flexible_budget.get("code") or budgets.ERROR_MEMBER_EXHAUSTED)
+            return _budget_rule_error_response(
+                protocol,
+                request_id,
+                rule_code,
+                budgets.exhausted_message(rule_code, flexible_budget.get("rule")),
+            )
+        # v1.4.5 P1 fix: a non-admin member with NO member rules keeps the
+        # legacy subscription budget as an extra constraint even when a global
+        # total rule exists (e.g. legacy week/never subscriptions, or a member
+        # whose default daily budget has not been mapped to a member rule yet).
+        # Members with member rules are governed by those rules + global only.
+        if (
+            not is_admin
+            and not flexible_budget.get("has_member_rules")
+            and bool(budget.get("has_subscription"))
+            and int(budget.get("limit") or 0) > 0
+            and int(budget.get("remaining") or 0) <= 0
+        ):
+            return _budget_error_response(protocol, request_id)
+    else:
+        has_subscription = bool(budget.get("has_subscription"))
+        budget_limit = int(budget.get("limit") or 0)
+        if not is_admin:
+            # Legacy policy: non-admin employees must have an active
+            # subscription with a positive budget. Missing/disabled/expired
+            # subscriptions and limit<=0 are rejected before mods/upstream;
+            # admins are exempt (self-use/ops).
+            if not has_subscription:
+                return _budget_unavailable_response(protocol, request_id, "no_active_subscription")
+            if budget_limit <= 0:
+                return _budget_unavailable_response(protocol, request_id, "budget_unavailable")
+        if has_subscription and budget_limit > 0 and int(budget.get("remaining") or 0) <= 0:
+            return _budget_error_response(protocol, request_id)
 
     # 5. request context + mods prepare_request ------------------------------
     tz_offset = _timezone_offset(db, app_settings)
@@ -2709,6 +2914,7 @@ async def _handle_relay(request: Request, protocol: str, factory_settings: Any) 
             db, int(user["id"]), request_id, reservation_bound,
             _reservation_ttl(app_settings), now_ts_value=int(now),
             require_subscription=not is_admin,
+            is_admin=is_admin, tz_offset=tz_offset,
         )
     except Exception:
         logger.exception("budget reservation failed; refusing request conservatively")
@@ -2717,6 +2923,13 @@ async def _handle_relay(request: Request, protocol: str, factory_settings: Any) 
         reserve_error = reservation.get("error")
         if reserve_error == "budget_read_failed":
             return _error_response(protocol, 500, "服务器内部错误，请稍后重试", "internal_error", request_id=request_id)
+        if reserve_error in (budgets.ERROR_MEMBER_EXHAUSTED, budgets.ERROR_GLOBAL_EXHAUSTED):
+            return _budget_rule_error_response(
+                protocol,
+                request_id,
+                reserve_error,
+                budgets.exhausted_message(reserve_error, reservation.get("rule")),
+            )
         if reserve_error in ("no_active_subscription", "budget_unavailable"):
             return _budget_unavailable_response(protocol, request_id, reserve_error)
         return _budget_error_response(protocol, request_id)
@@ -2735,6 +2948,13 @@ async def _handle_relay(request: Request, protocol: str, factory_settings: Any) 
             )
     except RuntimeError:
         pass
+    # v1.4.5: renew the hold while a long request is still running so it cannot
+    # expire mid-flight and let a concurrent request over-admit against the same
+    # member/global budget (audit P2-4).  Cancelled in _release_reservation.
+    try:
+        _start_reservation_renewal(db, reservation, _reservation_ttl(app_settings))
+    except Exception:
+        logger.debug("failed to start reservation renewal heartbeat", exc_info=True)
 
     # 7. attempt candidates in order -----------------------------------------
     max_attempts = _max_attempts(app_settings, db, len(candidates))

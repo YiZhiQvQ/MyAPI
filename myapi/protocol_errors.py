@@ -156,6 +156,30 @@ def token_monthly_budget_error_response(
     )
 
 
+def budget_rule_error_response(
+    protocol: str,
+    request_id: str,
+    code: str = "member_budget_exhausted",
+    message: Optional[str] = None,
+) -> JSONResponse:
+    """429 for a flexible member/global budget rule that ran out (v1.4.5).
+
+    ``code`` is ``member_budget_exhausted`` or ``global_budget_exhausted`` so
+    clients can tell a personal cap from the site-wide total cap.  Protocol
+    shapes mirror the existing budget-exhausted responses (Anthropic
+    rate_limit_error; OpenAI insufficient_quota).
+    """
+    error_type = "rate_limit_error" if protocol == "anthropic" else "insufficient_quota"
+    if message is None:
+        if code == "global_budget_exhausted":
+            message = "全站总预算已用尽，请等待周期重置或联系管理员调整预算"
+        else:
+            message = "个人预算已用尽，请等待周期重置或联系管理员调整预算"
+    return error_response(
+        protocol, 429, message, code, error_type=error_type, request_id=request_id
+    )
+
+
 def concurrency_error_response(
     protocol: str, request_id: str, exc: ConcurrencyLimitExceeded
 ) -> JSONResponse:
@@ -186,5 +210,6 @@ __all__ = [
     "budget_error_response",
     "budget_unavailable_response",
     "token_monthly_budget_error_response",
+    "budget_rule_error_response",
     "concurrency_error_response",
 ]

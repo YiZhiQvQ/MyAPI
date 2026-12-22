@@ -16,6 +16,7 @@ import {
   formatMoney,
   formatNumber,
   formatDateTime,
+  formatTime,
   relativeTime,
 } from './core.js';
 import { createUpstreamPicker } from './upstream-picker.js';
@@ -32,6 +33,7 @@ let formSeq = 0;
 const $ = (sel, el = root) => (el ? el.querySelector(sel) : null);
 const esc = (v) => escapeHtml(v === null || v === undefined ? '' : v);
 const num = (v, fb = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fb; };
+const QUOTA_TIMEOUT_MS = 8000;
 
 const FALLBACK_PROVIDERS = [
   { key: 'deepseek', label: 'DeepSeek', description: 'DeepSeek 官方 API，支持 Anthropic 与 OpenAI 协议', default_base_url: 'https://api.deepseek.com', supports_anthropic: true, supports_openai: true },
@@ -48,6 +50,13 @@ function freshState() {
     loaded: false,
     loading: true,
     error: '',
+    quotas: new Map(),
+    quotaLoading: true,
+    quotaError: '',
+    quotaUpdatedAt: 0,
+    quotaGeneratedAt: 0,
+    quotaSeq: 0,
+    quotaAbort: null,
     busy: new Set(),
   };
 }
@@ -73,6 +82,51 @@ function providersOf() {
 
 function providerMeta(key) {
   return providersOf().find((p) => String(p.key) === String(key)) || null;
+}
+
+function quotaUpdatedLabel(ts) {
+  if (!ts) return '';
+  const text = formatTime(ts);
+  return text && text !== '—' ? `更新于 ${text}` : '';
+}
+
+function percentTextOf(quota) {
+  const display = String((quota && quota.display) || '');
+  const hit = display.match(/-?\d+(?:\.\d+)?\s*%/);
+  if (hit) return hit[0].replace(/\s+/g, '');
+  const value = Number(quota && quota.value);
+  if (Number.isFinite(value)) return `${formatNumber(value, Number.isInteger(value) ? 0 : 1)}%`;
+  return display.trim() || '暂无';
+}
+
+/** Third channel-card metric: quota text derived from /api/admin/channel-quotas. */
+function quotaMetric(item) {
+  if (!state || state.quotaLoading) {
+    return { text: '…', title: '正在查询渠道额度…', muted: true };
+  }
+  const quota = state.quotas instanceof Map ? state.quotas.get(Number(item.id)) : null;
+  if (!quota) {
+    return {
+      text: '暂无',
+      title: state.quotaError ? `额度查询失败：${state.quotaError}` : '暂无额度数据',
+      muted: true,
+    };
+  }
+  const detail = String(quota.detail || '').trim();
+  const updated = quotaUpdatedLabel(quota.fetched_at || state.quotaGeneratedAt || state.quotaUpdatedAt);
+  const title = [detail, updated].filter(Boolean).join(' · ') || '暂无额度数据';
+  if (quota.available === false || !quota.kind || quota.kind === 'none') {
+    return { text: '暂无', title, muted: true };
+  }
+  const display = String(quota.display || '').trim();
+  if (quota.unit === 'percent' || String(quota.kind).includes('percent')) {
+    return { text: percentTextOf(quota), title, muted: false };
+  }
+  if (quota.kind === 'balance') {
+    const text = display || (quota.balance !== null && quota.balance !== undefined ? formatMoney(quota.balance, 2) : '暂无');
+    return { text, title, muted: !display && (quota.balance === null || quota.balance === undefined) };
+  }
+  return { text: display || '暂无', title, muted: !display };
 }
 
 /* --------------------------------------------------------------------------
@@ -262,6 +316,7 @@ function channelCard(item) {
   const enabled = Number(item.status) === 1;
   const banned = !!item.is_auto_banned;
   const failures = num(item.failure_count);
+  const quota = quotaMetric(item);
   const autoBan = Number(item.auto_ban) === 1;
   const models = Array.isArray(item.models) ? item.models : splitList(item.models);
   const mapping = item.model_mapping && typeof item.model_mapping === 'object' && !Array.isArray(item.model_mapping) ? item.model_mapping : {};
@@ -332,8 +387,8 @@ function channelCard(item) {
         <span class="adm-metric-val">${esc(formatNumber(item.today_calls))}<small> 次</small></span>
       </div>
       <div class="adm-metric">
-        <span class="adm-metric-label">连续失败</span>
-        <span class="adm-metric-val${failures > 0 ? ' is-danger-text' : ''}">${esc(formatNumber(failures))}<small> 次</small></span>
+        <span class="adm-metric-label">额度</span>
+        <span class="adm-metric-val${quota.muted ? ' is-muted' : ''}" title="${esc(quota.title)}">${esc(quota.text)}</span>
       </div>
     </div>
     ${banned ? `<div class="adm-notice is-danger">${icon('alert', 15)}<div><b>自动熔断中</b>${esc(cooldownHint)}；可点击「解除熔断」立即清除失败计数并恢复调度，或等待冷却结束后自动探测</div></div>` : ''}
@@ -383,7 +438,7 @@ function updateChrome() {
 /* --------------------------------------------------------------------------
  * Loading
  * ------------------------------------------------------------------------ */
-async function load({ silent = false } = {}) {
+async function load({ silent = false, refreshQuota = false } = {}) {
   if (!alive || !state) return;
   const seq = ++loadSeq;
   state.loading = true;
@@ -402,6 +457,7 @@ async function load({ silent = false } = {}) {
     renderStats();
     renderList();
     updateChrome();
+    loadQuotas({ force: refreshQuota });
   } catch (err) {
     if (!alive || seq !== loadSeq) return;
     state.loading = false;
@@ -409,6 +465,58 @@ async function load({ silent = false } = {}) {
     if (!state.loaded) { renderStats(); renderList(); }
     else if (!silent) toast(state.error, 'error');
     updateChrome();
+  }
+}
+
+async function loadQuotas({ force = false } = {}) {
+  if (!alive || !state) return;
+  const seq = ++state.quotaSeq;
+  if (state.quotaAbort) { try { state.quotaAbort.abort(); } catch { /* noop */ } }
+  const ctrl = new AbortController();
+  state.quotaAbort = ctrl;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { ctrl.abort(); } catch { /* noop */ }
+  }, QUOTA_TIMEOUT_MS);
+  const wasLoading = state.quotaLoading;
+  state.quotaLoading = true;
+  state.quotaError = '';
+  if (state.loaded && !wasLoading) renderList();
+  try {
+    const data = await api('/api/admin/channel-quotas', {
+      query: force ? { refresh: 1 } : undefined,
+      signal: ctrl.signal,
+    });
+    if (!alive || seq !== state.quotaSeq) return;
+    const map = new Map();
+    const items = data && Array.isArray(data.items) ? data.items : [];
+    for (const quota of items) {
+      if (quota && quota.channel_id !== undefined && quota.channel_id !== null) {
+        map.set(Number(quota.channel_id), quota);
+      }
+    }
+    state.quotas = map;
+    state.quotaLoading = false;
+    state.quotaError = '';
+    state.quotaUpdatedAt = Date.now();
+    const generated = Number(data && data.generated_at);
+    state.quotaGeneratedAt = Number.isFinite(generated) && generated > 0
+      ? (generated > 1e12 ? generated : generated * 1000)
+      : 0;
+    if (state.loaded) renderList();
+  } catch (error) {
+    if (!alive || seq !== state.quotaSeq) return;
+    if (error && error.name === 'AbortError' && !timedOut) return;
+    state.quotas = new Map();
+    state.quotaLoading = false;
+    state.quotaError = timedOut ? '额度查询超时' : ((error && error.message) || '额度查询失败');
+    state.quotaUpdatedAt = 0;
+    state.quotaGeneratedAt = 0;
+    if (state.loaded) renderList();
+  } finally {
+    clearTimeout(timer);
+    if (state && seq === state.quotaSeq) state.quotaAbort = null;
   }
 }
 
@@ -434,7 +542,7 @@ async function toggleChannel(item) {
     const resp = await api(`/api/admin/channels/${id}`, { method: 'PATCH', body: { status: 1 } });
     toast((resp && resp.message) || `已启用渠道「${name}」`, 'success');
   }
-  await load({ silent: true });
+  await load({ silent: true, refreshQuota: true });
 }
 
 async function resetBan(item) {
@@ -442,7 +550,7 @@ async function resetBan(item) {
   const name = item.name || '该渠道';
   const resp = await api(`/api/admin/channels/${id}/reset-ban`, { method: 'POST', body: {} });
   toast((resp && resp.message) || '熔断状态已清除', 'success');
-  await load({ silent: true });
+  await load({ silent: true, refreshQuota: true });
 }
 
 async function deleteChannel(item) {
@@ -458,7 +566,7 @@ async function deleteChannel(item) {
   if (!ok || !alive) return;
   const resp = await api(`/api/admin/channels/${id}`, { method: 'DELETE' });
   toast((resp && resp.message) || '渠道已删除', 'success');
-  await load({ silent: true });
+  await load({ silent: true, refreshQuota: true });
 }
 
 async function runAction(action, item) {
@@ -1150,7 +1258,7 @@ async function openChannelForm(item = null) {
         if (Object.keys(mapped).length) applyFieldErrors(form, mapped);
         throw err;
       }
-      await load({ silent: true });
+      await load({ silent: true, refreshQuota: true });
     },
   });
 }
@@ -1166,8 +1274,8 @@ function onRootClick(event) {
   if (!actionEl || !root.contains(actionEl)) return;
   const action = actionEl.dataset.action;
   if (action === 'add-channel') { event.preventDefault(); openChannelForm(null); return; }
-  if (action === 'refresh') { event.preventDefault(); load(); return; }
-  if (action === 'retry') { event.preventDefault(); load(); return; }
+  if (action === 'refresh') { event.preventDefault(); load({ refreshQuota: true }); return; }
+  if (action === 'retry') { event.preventDefault(); load({ refreshQuota: true }); return; }
   if (action === 'edit' || action === 'toggle' || action === 'reset-ban' || action === 'delete') {
     event.preventDefault();
     const item = state.items.find((it) => Number(it.id) === Number(actionEl.dataset.id));
@@ -1194,7 +1302,11 @@ export async function render(container, ctx) {
 export function destroy() {
   alive = false;
   loadSeq += 1;
-  if (state) state.busy.clear();
+  if (state) {
+    state.quotaSeq += 1;
+    if (state.quotaAbort) { try { state.quotaAbort.abort(); } catch { /* noop */ } state.quotaAbort = null; }
+    state.busy.clear();
+  }
   try { closeAllModals(); } catch { /* noop */ }
   if (root) root.removeEventListener('click', onRootClick);
   root = null;

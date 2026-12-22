@@ -102,6 +102,21 @@ def active_subscription_row(conn: Any, user_id: int, now: int) -> Any:
     ).fetchone()
 
 
+def active_daily_subscription_row(conn: Any, user_id: int, now: int) -> Any:
+    """Latest active **daily** subscription row for a user at ``now``.
+
+    Daily-cap helpers must not let a newer weekly/monthly subscription hide the
+    member's active daily budget (multi-subscription legacy data); the relay's
+    fallback gate still uses the newest active row overall.
+    """
+    return conn.execute(
+        "SELECT * FROM user_subscriptions WHERE user_id=? AND status=1 "
+        "AND quota_reset_period='day' AND start_time<=? AND (end_time=0 OR end_time>?) "
+        "ORDER BY id DESC LIMIT 1",
+        (int(user_id), int(now), int(now)),
+    ).fetchone()
+
+
 def effective_spend_start(conn: Any, user_id: int, now: int, tz_offset: int = 8) -> int:
     """Start of the quota window for a user's "today" spend.
 
@@ -111,7 +126,7 @@ def effective_spend_start(conn: Any, user_id: int, now: int, tz_offset: int = 8)
     ``last_reset_at = period start`` so the window is the local day.
     """
     start = int(period_start_ts(int(now), "day", tz_offset))
-    sub = active_subscription_row(conn, int(user_id), int(now))
+    sub = active_daily_subscription_row(conn, int(user_id), int(now))
     if sub is not None:
         try:
             last = int(sub["last_reset_at"] or 0)
@@ -199,9 +214,20 @@ def evaluate_daily_budget(
             return {"eligible": False, "reason": "admin_exempt"}
     except (TypeError, ValueError):
         pass
-    sub = active_subscription_row(conn, int(user_id), int(now))
+    sub = active_daily_subscription_row(conn, int(user_id), int(now))
     if sub is None:
-        return {"eligible": False, "reason": "no_active_subscription"}
+        # Preserve the skip reason for owners whose only active subscription is
+        # weekly/monthly/never (and report "no subscription" when none exist).
+        any_sub = active_subscription_row(conn, int(user_id), int(now))
+        if any_sub is None:
+            return {"eligible": False, "reason": "no_active_subscription"}
+        other_limit = _row_int(any_sub, "amount_total", 0)
+        if other_limit <= 0:
+            return {"eligible": False, "reason": "budget_unavailable", "limit": other_limit}
+        return {
+            "eligible": False, "reason": "non_daily_period", "limit": other_limit,
+            "period": _row_text(any_sub, "quota_reset_period", "day").strip().lower() or "day",
+        }
     limit = _row_int(sub, "amount_total", 0)
     if limit <= 0:
         return {"eligible": False, "reason": "budget_unavailable", "limit": limit}
@@ -259,6 +285,7 @@ def daily_budget_overview(
             "s.id AS subscription_id, s.amount_total, s.quota_reset_period "
             "FROM users u JOIN user_subscriptions s ON s.id = ("
             "SELECT s2.id FROM user_subscriptions s2 WHERE s2.user_id=u.id AND s2.status=1 "
+            "AND s2.quota_reset_period='day' "
             "AND s2.start_time<=? AND (s2.end_time=0 OR s2.end_time>?) ORDER BY s2.id DESC LIMIT 1"
             ") WHERE u.role < ? ORDER BY u.id",
             (now_i, now_i, ADMIN_ROLE_MIN),

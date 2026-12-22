@@ -137,7 +137,7 @@
 .adm-table .cell-strong { color: var(--adm-text); font-weight: 600; }
 .adm-table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.adm-emp-table { min-width: 1020px; }
+.adm-emp-table { min-width: 860px; }
 .adm-tok-table { min-width: 1000px; }
 .adm-log-table { min-width: 980px; }
 .adm-log-table tbody tr { cursor: pointer; }
@@ -423,6 +423,7 @@
 .adm-metric-label { font-size: 11.5px; color: var(--adm-text-3); }
 .adm-metric-val { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--adm-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .adm-metric-val small { font-size: 11px; font-weight: 400; color: var(--adm-text-3); }
+.adm-metric-val.is-muted { color: var(--adm-text-3); font-weight: 500; }
 .is-danger-text { color: var(--adm-danger) !important; }
 .adm-channel-error { display: flex; align-items: flex-start; gap: 6px; padding: 7px 9px; border-radius: 8px; background: var(--adm-danger-soft); border: 1px solid var(--adm-danger-border); color: var(--adm-danger); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .adm-channel-error > .icon { flex: none; margin-top: 2px; }
@@ -722,7 +723,7 @@
   .adm-emp-table .adm-col-hide { display: none; }
   .adm-log-table .adm-log-reqid { display: none; }
   .adm-log-table { min-width: 860px; }
-  .adm-emp-table { min-width: 930px; }
+  .adm-emp-table { min-width: 750px; }
   .adm-tok-table { min-width: 960px; }
 }
 
@@ -942,7 +943,7 @@
 .adm-model-foot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--adm-line-soft); }
 .adm-model-calls { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; font-size: 11.5px; color: var(--adm-text-3); white-space: nowrap; }
 .adm-model-calls .icon { color: var(--adm-text-3); }
-/* v1.4.2: 模型卡片 · 近 5 分钟性能（TTFT / 输出吞吐 TPS） */
+/* 模型卡片 · 近期性能（最近 10 次调用的平均 TTFT / 输出吞吐 TPS） */
 .adm-model-perf { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; border-radius: 8px; background: var(--adm-bg-soft); border: 1px solid var(--adm-line-soft); }
 .adm-model-perf-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .adm-model-perf-k { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--adm-text-2); }

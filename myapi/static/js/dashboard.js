@@ -1,5 +1,5 @@
 /* ==========================================================================
- * MyAPI · dashboard.js — 用量总览（成员用量监控看板）
+ * MyAPI · dashboard.js — 数据总览（成员用量监控看板）
  *
  *  export async function render(container, ctx)
  *  export function destroy()
@@ -28,7 +28,6 @@ import {
   buildQuery,
   downloadFile,
   setGlobalLoading,
-  budgetStatusMeta,
 } from './core.js';
 
 import {
@@ -44,6 +43,7 @@ import {
  * ------------------------------------------------------------------------ */
 const AUTO_REFRESH_MS = 60000;
 const AUTO_PREF_KEY = 'myapi.dashboard.autoRefresh';
+const QUOTA_TIMEOUT_MS = 8000;
 
 const METRIC_OPTIONS = [
   ['spend', '消费'],
@@ -58,7 +58,7 @@ const DIMENSION_OPTIONS = [
 const METRIC_TITLE = { spend: '消费趋势', calls: '调用趋势', tokens: 'Tokens 趋势' };
 const DIM_LABEL = { employee: '成员', channel: '渠道', model: '模型' };
 const PRESET_LABELS = { today: '今日', yesterday: '昨日', '7d': '近 7 天', '14d': '近 14 天', '30d': '近 30 天', month: '本月', custom: '自定义' };
-const STATUS_LABELS = { all: '全部', attention: '需关注', normal: '正常', inactive: '未活跃' };
+const STATUS_LABELS = { all: '全部', normal: '正常', inactive: '未活跃' };
 const FILTER_LABELS = { range: '时间维度', employee: '成员', token: 'API Key' };
 
 /* --------------------------------------------------------------------------
@@ -83,6 +83,14 @@ const state = {
   health: null,
   healthError: false,
   healthLoading: false,
+  // channel quota card (loaded independently from /api/admin/channel-quotas)
+  quotaStatus: 'idle',
+  quotaItems: [],
+  quotaUpdatedAt: 0,
+  quotaGeneratedAt: 0,
+  quotaError: '',
+  quotaSeq: 0,
+  quotaAbort: null,
 
   // view state
   metric: 'spend',
@@ -286,7 +294,6 @@ function employeeName(emp) {
   return String(emp.display_name || emp.name || emp.username || `成员 #${emp.id}`);
 }
 function employeeCategory(emp) {
-  if (emp.budget_status === 'warning' || emp.budget_status === 'over') return 'attention';
   if (Number(emp.period_calls) > 0 || Number(emp.today_calls) > 0) return 'normal';
   return 'inactive';
 }
@@ -307,8 +314,8 @@ function layoutHTML() {
   return `<div class="dash" id="dash">
     <header class="page-head dash-head">
       <div class="page-head-main">
-        <h1 class="page-title">用量总览</h1>
-        <p class="page-sub">查看团队 API 用量、费用与预算执行情况</p>
+        <h1 class="page-title">数据总览</h1>
+        <p class="page-sub">查看团队 API 用量、费用与渠道运行状态</p>
       </div>
       <div class="head-tools">
         <span class="updated-at" id="updated-at" title="每 60 秒自动刷新；页面隐藏时暂停">加载中…</span>
@@ -378,42 +385,105 @@ function kpiDeltaRow(pct, cur, prev, prevText) {
   return `<div class="kpi-delta-row"><span class="kpi-delta-label">环比</span>${deltaChip(pct, cur, prev)}<span class="kpi-dot" aria-hidden="true">·</span><span class="kpi-prev">上期 ${escapeHtml(prevText)}</span></div>`;
 }
 
-function kpiTodayHTML(t = {}) {
-  const spend = Number(t.spend) || 0;
-  const budget = Number(t.budget_total) || 0;
-  const rawPct = Number(t.budget_pct);
-  const pct = Number.isFinite(rawPct) ? rawPct : (budget > 0 ? (spend / budget) * 100 : 0);
-  const over = Number(t.over_limit_employees) || 0;
-  const near = Number(t.near_limit_employees) || 0;
-  const active = Number(t.active_employees) || 0;
-  // Progress color follows overall budget usage (<80 blue / >=80 amber / >=100 red),
-  // independent from individual over-limit employees.
-  let tone = 'normal';
-  if (pct >= 100) tone = 'danger';
-  else if (pct >= 80) tone = 'warning';
-  const width = Math.max(0, Math.min(100, pct));
-  const hintParts = [`${active} 人活跃`];
-  if (over > 0) hintParts.push(`${over} 人超限`);
-  if (near > 0) hintParts.push(`${near} 人接近上限`);
-  if (!over && !near && active > 0) hintParts.push('预算正常');
-  const budgetText = budget > 0 ? formatMoney(budget, 2) : '—';
-  return `<article class="kpi-card kpi-today tone-${tone}" aria-label="今日实时预算">
-    <div class="kpi-top">
-      <span class="kpi-label">今日实时预算</span>
-      <span class="live-badge"><span class="live-dot" aria-hidden="true"></span>实时</span>
+/* --------------------------------------------------------------------------
+ * Channel quota KPI card — fetched asynchronously so a slow/failed quota probe
+ * never blocks the rest of the dashboard.
+ * ------------------------------------------------------------------------ */
+function quotaHasData(item) {
+  return !!item && item.available !== false && !!item.kind && item.kind !== 'none';
+}
+function quotaHeadline(item) {
+  const name = String((item && item.name) || '未知渠道');
+  if (!quotaHasData(item)) return `${name} 暂无`;
+  const display = String(item.display || '').trim();
+  if (!display) return `${name} 暂无`;
+  if (item.kind === 'balance') return `${name} 余额 ${display}`;
+  return `${name} ${display}`;
+}
+function quotaUpdatedText(ts) {
+  if (!ts) return '';
+  const text = formatTime(ts);
+  return text && text !== '—' ? `更新于 ${text}` : '';
+}
+function quotaItemTitle(item) {
+  if (!item) return '';
+  const parts = [quotaHeadline(item)];
+  if (item.detail) parts.push(String(item.detail));
+  const updated = quotaUpdatedText(item.fetched_at || state.quotaGeneratedAt || state.quotaUpdatedAt);
+  if (updated) parts.push(updated);
+  return parts.join(' · ');
+}
+function quotaEnabledItems() {
+  const items = Array.isArray(state.quotaItems) ? state.quotaItems : [];
+  // The API returns priority DESC; filtering keeps that order.
+  return items.filter((it) => it && Number(it.status) === 1);
+}
+
+function channelQuotaInnerHTML() {
+  const status = state.quotaStatus;
+  const loading = status === 'loading' || status === 'idle';
+  const failed = status === 'error';
+  const items = loading || failed ? [] : quotaEnabledItems();
+  const primary = items[0] || null;
+  const secondary = items[1] || null;
+  let primaryText = '暂无';
+  let secondaryText = '暂无其他渠道';
+  let footText = '';
+  let primaryTitle = '';
+  let secondaryTitle = '';
+  if (loading) {
+    primaryText = '查询中…';
+    secondaryText = '正在获取渠道额度';
+    footText = '请稍候';
+    primaryTitle = '正在查询渠道额度…';
+  } else if (failed) {
+    primaryText = '暂无';
+    secondaryText = '额度查询失败，可刷新重试';
+    footText = '额度查询失败';
+    primaryTitle = `额度查询失败${state.quotaError ? `：${state.quotaError}` : ''}`;
+  } else {
+    footText = quotaUpdatedText(state.quotaUpdatedAt) || '额度数据已更新';
+    if (!primary) {
+      primaryTitle = '当前没有启用的渠道';
+    } else {
+      primaryText = quotaHeadline(primary);
+      primaryTitle = quotaItemTitle(primary);
+      if (secondary) {
+        secondaryText = quotaHeadline(secondary);
+        secondaryTitle = quotaItemTitle(secondary);
+      } else {
+        secondaryTitle = '没有其他启用的渠道';
+      }
+    }
+  }
+  const muted = loading || failed;
+  return `<div class="kpi-top">
+      <span class="kpi-label">渠道额度</span>
+      <span class="kpi-icon tone-blue" aria-hidden="true">${icon('wallet', 16)}</span>
     </div>
-    ${kpiValueRow(formatMoney(spend, 2), '已用')}
-    <div class="kpi-foot">
-      <div class="kpi-progress-row">
-        <span class="kpi-track" role="progressbar" aria-label="今日预算使用进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(width)}"><span class="kpi-fill" style="width:${width.toFixed(1)}%"></span></span>
-        <span class="kpi-progress-pct">${escapeHtml(formatPercent(pct, 1))}</span>
-      </div>
-      <div class="kpi-today-meta">
-        <span>总预算 ${escapeHtml(budgetText)}</span>
-        <span>${escapeHtml(hintParts.join(' · '))}</span>
-      </div>
-    </div>
-  </article>`;
+    <div class="kpi-quota-primary${muted ? ' is-muted' : ''}" title="${escapeHtml(primaryTitle)}">${escapeHtml(primaryText)}</div>
+    <div class="kpi-quota-secondary${muted || !secondary ? ' is-muted' : ''}" title="${escapeHtml(secondaryTitle)}">${escapeHtml(secondaryText)}</div>
+    <div class="kpi-quota-foot">${escapeHtml(footText)}</div>`;
+}
+
+function channelQuotaCardHTML() {
+  return `<article class="kpi-card kpi-quota" id="kpi-channel-quota" aria-label="渠道额度" title="${escapeHtml(channelQuotaCardTitle())}">${channelQuotaInnerHTML()}</article>`;
+}
+
+function channelQuotaCardTitle() {
+  const status = state.quotaStatus;
+  if (status === 'loading' || status === 'idle') return '正在查询渠道额度…';
+  if (status === 'error') return `额度查询失败${state.quotaError ? `：${state.quotaError}` : ''}`;
+  const titles = quotaEnabledItems().slice(0, 2).map(quotaItemTitle).filter(Boolean);
+  return titles.length ? titles.join(' ｜ ') : '当前没有启用的渠道';
+}
+
+function renderChannelQuotaCard() {
+  if (!state.root) return;
+  const card = state.root.querySelector('#kpi-channel-quota');
+  if (!card) return;
+  card.setAttribute('title', channelQuotaCardTitle());
+  card.innerHTML = channelQuotaInnerHTML();
 }
 
 function kpiGridHTML(data) {
@@ -451,42 +521,47 @@ function kpiGridHTML(data) {
         <div class="kpi-subline kpi-breakdown" title="输入 ${escapeHtml(formatNumber(s.prompt_tokens))} · 输出 ${escapeHtml(formatNumber(s.completion_tokens))} · 缓存读取 ${escapeHtml(formatNumber(s.cache_read_tokens))}">输入 ${escapeHtml(formatTokens(s.prompt_tokens))}<span class="kpi-sep" aria-hidden="true">·</span>输出 ${escapeHtml(formatTokens(s.completion_tokens))}<span class="kpi-sep" aria-hidden="true">·</span>缓存 ${escapeHtml(formatTokens(s.cache_read_tokens))}</div>
       </div>
     </article>
-    ${kpiTodayHTML(s.today || {})}
+    ${channelQuotaCardHTML()}
   </section>`;
 }
 
 /* --------------------------------------------------------------------------
  * Content: attention strip
  * ------------------------------------------------------------------------ */
-function attentionHTML(items, summary) {
-  const list = Array.isArray(items) ? items.filter((item) => item && (item.title || item.message)) : [];
+function isChannelAttention(item) {
+  if (!item || !(item.title || item.message)) return false;
+  const type = String(item.type || '');
+  if (type.startsWith('budget')) return false;
+  if (type === 'channel') return true;
+  const hasEmployee = item.employee_id !== undefined && item.employee_id !== null;
+  return !hasEmployee;
+}
+
+function attentionHTML(items) {
+  // Budget reminders are owned by the budget management page now; this strip
+  // only surfaces channel-related alerts (e.g. an auto-banned channel).
+  const list = (Array.isArray(items) ? items : []).filter(isChannelAttention);
   if (!list.length) {
-    const hasBudget = Number(summary && summary.today && summary.today.budget_total) > 0;
-    const text = hasBudget ? '当前范围内暂无预算或渠道预警' : '当前范围内暂无需要关注的事项';
     return `<div class="attention-bar is-clear" role="status">
       <span class="attention-clear-icon" aria-hidden="true">${icon('check-circle', 16)}</span>
-      <span class="attention-clear-text">${escapeHtml(text)}</span>
-      <span class="attention-clear-sub">预算与渠道状态正常</span>
+      <span class="attention-clear-text">当前范围内暂无渠道预警</span>
+      <span class="attention-clear-sub">渠道状态正常</span>
     </div>`;
   }
   const hasDanger = list.some((item) => item.severity === 'danger');
   const tone = hasDanger ? 'danger' : (list.some((item) => item.severity === 'warning') ? 'warning' : 'info');
   const rows = list.map((item) => {
     const severity = ['danger', 'warning', 'info'].includes(item.severity) ? item.severity : 'warning';
-    const isEmployee = item.employee_id !== undefined && item.employee_id !== null;
-    const isChannel = !isEmployee && item.channel_id !== undefined && item.channel_id !== null;
-    const clickable = isEmployee || isChannel;
-    const iconName = isEmployee ? (item.type === 'budget_over' ? 'alert' : 'users') : (isChannel ? 'route' : 'flag');
+    const isChannel = item.channel_id !== undefined && item.channel_id !== null;
+    const clickable = isChannel;
+    const iconName = isChannel ? 'route' : 'flag';
     const title = String(item.title || '需要关注');
     const message = String(item.message || '');
     const inner = `<span class="attn-icon" aria-hidden="true">${icon(iconName, 15)}</span>
       <span class="attn-text"><span class="attn-title">${escapeHtml(title)}</span>${message ? `<span class="attn-msg" title="${escapeHtml(message)}">${escapeHtml(message)}</span>` : ''}</span>
       ${clickable ? `<span class="attn-arrow" aria-hidden="true">${icon('chevron-right', 14)}</span>` : ''}`;
     if (clickable) {
-      const attrs = isEmployee
-        ? `data-attn-type="employee" data-employee-id="${escapeHtml(String(item.employee_id))}"`
-        : `data-attn-type="channel" data-channel-id="${escapeHtml(String(item.channel_id))}"`;
-      return `<button type="button" class="attention-item is-${severity}" ${attrs} title="${escapeHtml(isEmployee ? '查看成员用量详情' : '前往渠道管理')}">${inner}</button>`;
+      return `<button type="button" class="attention-item is-${severity}" data-attn-type="channel" data-channel-id="${escapeHtml(String(item.channel_id))}" title="前往渠道管理">${inner}</button>`;
     }
     return `<div class="attention-item is-${severity}">${inner}</div>`;
   }).join('');
@@ -701,7 +776,7 @@ function employeesCardHTML() {
           <h2 class="section-title" id="emp-title">成员用量</h2>
           <span class="emp-range-chip">${escapeHtml(rangeLabel())}</span>
         </div>
-        <p class="section-sub">按周期消费排序；今日预算独立实时统计</p>
+        <p class="section-sub">按周期消费排序 · 仅统计当前时间范围</p>
       </div>
       <div class="emp-tools">
         <div class="search-field emp-search">
@@ -722,33 +797,6 @@ function employeesCardHTML() {
     <div class="emp-table-wrap" id="emp-table-wrap"></div>
     <div class="emp-foot" id="emp-foot"></div>
   </section>`;
-}
-
-function budgetCell(emp) {
-  const status = emp.budget_status || 'normal';
-  if (emp.deleted) {
-    return `<div class="budget-cell is-muted" title="成员已删除，历史用量记录仍保留"><div class="budget-line"><span class="budget-used">—</span><span class="budget-total">已删除</span></div><div class="budget-note">历史记录保留</div></div>`;
-  }
-  const meta = budgetStatusMeta(status);
-  if (status === 'disabled') {
-    return `<div class="budget-cell is-muted" title="账号已停用，预算暂停统计"><div class="budget-line"><span class="budget-used">—</span><span class="budget-total">已停用</span></div><div class="budget-note">预算暂停统计</div></div>`;
-  }
-  if (status === 'no_budget') {
-    return `<div class="budget-cell is-muted" title="尚未设置每日预算"><div class="budget-line"><span class="budget-used">未设预算</span></div><div class="budget-note">今日已用 ${escapeHtml(formatMoney(emp.today_spend, 2))}</div></div>`;
-  }
-  const limit = Number(emp.daily_limit) || 0;
-  const spent = Number(emp.today_spend) || 0;
-  const rawPct = Number(emp.budget_pct);
-  const pct = Number.isFinite(rawPct) ? rawPct : (limit > 0 ? (spent / limit) * 100 : 0);
-  const width = Math.max(0, Math.min(100, pct));
-  const tone = status === 'over' ? 'danger' : status === 'warning' ? 'warning' : 'normal';
-  return `<div class="budget-cell tone-${tone}" title="${escapeHtml(meta.label)} · 已用 ${escapeHtml(formatMoney(spent, 2))} / ${escapeHtml(formatMoney(limit, 2))}（${escapeHtml(formatPercent(pct, 1))}）">
-    <div class="budget-line"><span class="budget-used">${escapeHtml(formatMoney(spent, 2))}</span><span class="budget-total">/ ${escapeHtml(formatMoney(limit, 2))}</span></div>
-    <div class="budget-progress-row">
-      <span class="budget-track"><span class="budget-fill" style="width:${width.toFixed(1)}%"></span></span>
-      <span class="budget-pct">${escapeHtml(formatPercent(pct, 1))}</span>
-    </div>
-  </div>`;
 }
 
 function empBadges(emp) {
@@ -804,7 +852,6 @@ function empRowHTML(emp, totalSpend) {
         </span>
       </div>
     </td>
-    <td class="col-budget">${budgetCell(emp)}</td>
     <td class="col-spend">
       <div class="spend-cell">
         <span class="cell-strong">${escapeHtml(formatMoney(emp.period_spend, 2))}</span>
@@ -831,7 +878,6 @@ function empTableHTML(rows, totalSpend) {
       <thead>
         <tr>
           <th class="col-emp" scope="col">成员</th>
-          <th class="col-budget" scope="col">今日预算</th>
           <th class="col-spend" scope="col">周期消费</th>
           <th class="col-calls" scope="col">调用次数</th>
           <th class="col-tokens" scope="col">Tokens</th>
@@ -858,10 +904,6 @@ function empCardHTML(emp, totalSpend) {
         <div class="emp-user">@${escapeHtml(emp.username || '')}</div>
       </div>
       <span class="row-arrow" aria-hidden="true">${icon('chevron-right', 17)}</span>
-    </div>
-    <div class="emp-mcard-budget">
-      <span class="m-label">今日预算</span>
-      ${budgetCell(emp)}
     </div>
     <div class="emp-mcard-grid">
       <div class="emp-mstat">
@@ -1017,12 +1059,12 @@ function healthHTML() {
   const usedRaw = Number(h.memory_used_mb);
   const mem = Number.isFinite(usedRaw) && usedRaw > 0 ? usedRaw : rss;
   const privateMetric = String(h.memory_metric || 'rss') === 'private_commit';
-  const budget = Number(h.memory_budget_mb) || 150;
-  const memPct = budget > 0 ? Math.min(100, (mem / budget) * 100) : 0;
+  const memLimit = Number(h.memory_budget_mb) || 150;
+  const memPct = memLimit > 0 ? Math.min(100, (mem / memLimit) * 100) : 0;
   const memTone = memPct >= 95 ? 'danger' : memPct >= 80 ? 'warn' : 'ok';
   const memTitle = privateMetric
-    ? `私有内存 ${mem.toFixed(1)} MB / 内存预算 ${budget} MB（进程工作集 RSS ${rss.toFixed(1)} MB，含共享页）`
-    : `RSS ${mem.toFixed(1)} MB / 内存预算 ${budget} MB`;
+    ? `私有内存 ${mem.toFixed(1)} MB / 内存上限 ${memLimit} MB（进程工作集 RSS ${rss.toFixed(1)} MB，含共享页）`
+    : `RSS ${mem.toFixed(1)} MB / 内存上限 ${memLimit} MB`;
   const dbOk = !db || db.ok !== false;
   const conc = h.concurrency && typeof h.concurrency === 'object' ? h.concurrency : null;
   const concActive = Number(conc && conc.in_flight) || 0;
@@ -1050,7 +1092,7 @@ function healthHTML() {
       <div class="health-item tone-${chTone}" title="${escapeHtml(chTitle)}">${icon('route', 14)}<span class="health-item-label">渠道</span><span class="health-item-value">${escapeHtml(chText)}</span></div>
       <div class="health-item tone-${schedTone}" title="${escapeHtml(schedTitle)}">${icon('activity', 14)}<span class="health-item-label">规则调度</span><span class="health-item-value">${escapeHtml(schedText)}</span></div>
       <div class="health-item tone-${memTone}" title="${escapeHtml(memTitle)}">
-        ${icon('cpu', 14)}<span class="health-item-label">内存</span><span class="health-item-value">${mem.toFixed(1)} / ${budget} MB</span>
+        ${icon('cpu', 14)}<span class="health-item-label">内存</span><span class="health-item-value">${mem.toFixed(1)} / ${memLimit} MB</span>
         <span class="health-meter" aria-hidden="true"><span style="width:${memPct.toFixed(0)}%"></span></span>
       </div>
       ${conc ? `<div class="health-item tone-${concTone}" title="${escapeHtml(concTitle)}">${icon('activity', 14)}<span class="health-item-label">并发</span><span class="health-item-value">${escapeHtml(concText)}</span></div>` : ''}
@@ -1204,7 +1246,7 @@ function renderContent({ animateChart = true, enter = false } = {}) {
 
   content.innerHTML = [
     kpiGridHTML(data),
-    attentionHTML(data.attention, data.summary),
+    attentionHTML(data.attention),
     chartCardHTML(),
     employeesCardHTML(),
     `<div id="health-mount">${healthHTML()}</div>`,
@@ -1658,9 +1700,9 @@ function openTokenPopover(trigger) {
 function openStatusPopover(trigger) {
   if (!state.data) return;
   const all = Array.isArray(state.data.employees) ? state.data.employees : [];
-  const counts = { all: all.length, attention: 0, normal: 0, inactive: 0 };
+  const counts = { all: all.length, normal: 0, inactive: 0 };
   for (const emp of all) counts[employeeCategory(emp)] += 1;
-  const options = ['all', 'attention', 'normal', 'inactive'].map((key) => popOptionHTML({
+  const options = ['all', 'normal', 'inactive'].map((key) => popOptionHTML({
     value: key,
     label: STATUS_LABELS[key],
     note: `${counts[key]} 位成员`,
@@ -1751,6 +1793,55 @@ async function loadHealth() {
   }
 }
 
+async function loadChannelQuotas({ force = false, showLoading = false } = {}) {
+  if (!state.root || state.destroyed) return;
+  const seq = ++state.quotaSeq;
+  if (state.quotaAbort) { try { state.quotaAbort.abort(); } catch { /* noop */ } }
+  const ctrl = new AbortController();
+  state.quotaAbort = ctrl;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { ctrl.abort(); } catch { /* noop */ }
+  }, QUOTA_TIMEOUT_MS);
+  if (showLoading || state.quotaStatus !== 'ready') {
+    if (state.quotaStatus !== 'loading') {
+      state.quotaStatus = 'loading';
+      state.quotaError = '';
+      renderChannelQuotaCard();
+    }
+  }
+  try {
+    const data = await api('/api/admin/channel-quotas', {
+      query: force ? { refresh: 1 } : undefined,
+      signal: ctrl.signal,
+    });
+    if (seq !== state.quotaSeq || state.destroyed) return;
+    const items = data && Array.isArray(data.items) ? data.items.filter((it) => it && typeof it === 'object') : [];
+    state.quotaItems = items;
+    state.quotaStatus = 'ready';
+    state.quotaError = '';
+    state.quotaUpdatedAt = Date.now();
+    const generated = Number(data && data.generated_at);
+    state.quotaGeneratedAt = Number.isFinite(generated) && generated > 0
+      ? (generated > 1e12 ? generated : generated * 1000)
+      : 0;
+    renderChannelQuotaCard();
+  } catch (error) {
+    if (seq !== state.quotaSeq || state.destroyed) return;
+    if (error && error.name === 'AbortError' && !timedOut) return;
+    state.quotaItems = [];
+    state.quotaStatus = 'error';
+    state.quotaError = timedOut ? '额度查询超时' : ((error && error.message) || '额度查询失败');
+    state.quotaUpdatedAt = 0;
+    state.quotaGeneratedAt = 0;
+    renderChannelQuotaCard();
+  } finally {
+    clearTimeout(timer);
+    if (seq === state.quotaSeq) state.quotaAbort = null;
+  }
+}
+
 async function load(mode = 'filter') {
   if (!state.root || state.destroyed) return;
   const isRefresh = mode === 'refresh' || mode === 'auto';
@@ -1781,6 +1872,9 @@ async function load(mode = 'filter') {
     setGlobalLoading(false);
   };
   loadHealth();
+  // Quota data is independent from the dashboard payload: render the rest
+  // immediately and let this request settle (or fail) on its own.
+  loadChannelQuotas({ force: mode === 'refresh', showLoading: mode === 'refresh' });
 
   try {
     const data = await api('/api/admin/dashboard', { query: buildApiQuery(), signal: ctrl.signal });
@@ -2153,44 +2247,6 @@ function drawerHeaderHTML(emp) {
   </div>`;
 }
 
-function drawerBudgetHTML(emp) {
-  const meta = budgetStatusMeta(emp.budget_status);
-  const limit = Number(emp.daily_limit) || 0;
-  const spent = Number(emp.today_spend) || 0;
-  const rawPct = Number(emp.budget_pct);
-  const pct = Number.isFinite(rawPct) ? rawPct : (limit > 0 ? (spent / limit) * 100 : 0);
-  const tone = emp.budget_status === 'over' ? 'danger' : emp.budget_status === 'warning' ? 'warning' : (emp.budget_status === 'normal' ? 'normal' : 'muted');
-  const width = Math.max(0, Math.min(100, pct));
-  let note = '';
-  if (emp.deleted) note = '成员已删除，历史用量记录保留';
-  else if (emp.budget_status === 'over') note = `已超出 ${formatMoney(Math.max(0, spent - limit), 2)}，今日预算已用尽`;
-  else if (emp.budget_status === 'warning') note = `剩余 ${formatMoney(Number(emp.remaining_today) || 0, 2)}，已达预警线`;
-  else if (emp.budget_status === 'normal') note = `剩余 ${formatMoney(Number(emp.remaining_today) || 0, 2)}`;
-  else if (emp.budget_status === 'no_budget') note = '未设置每日预算';
-  else if (emp.budget_status === 'disabled') note = '账号已停用，预算统计已暂停';
-  const todayCalls = emp.today_calls != null ? Number(emp.today_calls) : null;
-  const todayTokens = emp.today_tokens != null ? Number(emp.today_tokens) : null;
-  let todayMeta = '';
-  if (todayCalls !== null) {
-    todayMeta = `今日 ${formatNumber(todayCalls)} 次调用${todayTokens !== null ? ` · ${formatTokens(todayTokens)} Tokens` : ''}`;
-  }
-  return `<section class="drawer-section drawer-budget tone-${tone}" aria-label="今日预算">
-    <div class="drawer-section-head">
-      <div class="drawer-section-title-wrap"><span class="drawer-h3">今日预算</span><span class="drawer-live"><span class="live-dot" aria-hidden="true"></span>实时</span></div>
-      <span class="badge ${meta.badgeClass}"><span class="dot" aria-hidden="true"></span>${escapeHtml(emp.deleted ? '已删除' : meta.label)}</span>
-    </div>
-    <div class="drawer-budget-main">
-      <div class="drawer-budget-value">${escapeHtml(formatMoney(spent, 2))}${limit > 0 ? `<span class="drawer-budget-total">/ ${escapeHtml(formatMoney(limit, 2))}</span>` : '<span class="drawer-budget-total">未设预算</span>'}</div>
-      ${limit > 0 ? `<div class="drawer-budget-pct"><b>${escapeHtml(formatPercent(pct, 1))}</b><span>已用</span></div>` : ''}
-    </div>
-    <div class="budget-track budget-track-lg" role="progressbar" aria-label="今日预算使用进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(width)}"><span class="budget-fill" style="width:${width.toFixed(1)}%"></span></div>
-    <div class="drawer-budget-foot">
-      <span class="drawer-budget-note">${escapeHtml(note)}</span>
-      ${todayMeta ? `<span class="drawer-budget-meta">${escapeHtml(todayMeta)}</span>` : ''}
-    </div>
-  </section>`;
-}
-
 function drawerMetricsHTML(summary = {}, data = {}) {
   const hourly = rangeIsHourly(data.range);
   const hasActive = summary.active_days != null || summary.active_buckets != null;
@@ -2390,12 +2446,11 @@ function renderDrawer() {
       : `${range.start} 至 ${range.end}，共 ${range.days || '—'} 天`)
     : '—';
   body.innerHTML = `<div class="drawer-content">
-    ${drawerBudgetHTML(emp)}
     ${drawerMetricsHTML(data.summary || {}, data)}
     ${drawerTrendHTML(data)}
     ${drawerBreakdownsHTML(data)}
     ${drawerLogsHTML(data)}
-    <div class="drawer-foot-note">统计区间 ${escapeHtml(rangeText)}；今日预算为实时数据</div>
+    <div class="drawer-foot-note">统计区间 ${escapeHtml(rangeText)}</div>
   </div>`;
 
   // Mini spend chart (reuses the main chart component).
@@ -2488,7 +2543,7 @@ export function openEmployeeDrawer(employeeId, opts = {}) {
     <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="emp-drawer-title" aria-describedby="emp-drawer-desc" tabindex="-1">
       <div class="drawer-head"></div>
       <div class="drawer-body"></div>
-      <span id="emp-drawer-desc" class="sr-only">成员用量详情，包含今日预算、周期指标、消费趋势、构成与最近调用</span>
+      <span id="emp-drawer-desc" class="sr-only">成员用量详情，包含周期指标、消费趋势、构成与最近调用</span>
     </aside>`;
   root.appendChild(layer);
 
@@ -2600,6 +2655,13 @@ export async function render(container, ctx) {
   state.health = null;
   state.healthError = false;
   state.healthLoading = false;
+  state.quotaStatus = 'idle';
+  state.quotaItems = [];
+  state.quotaUpdatedAt = 0;
+  state.quotaGeneratedAt = 0;
+  state.quotaError = '';
+  state.quotaSeq = 0;
+  if (state.quotaAbort) { try { state.quotaAbort.abort(); } catch { /* noop */ } state.quotaAbort = null; }
   state.preset = '30d';
   state.start = null;
   state.end = null;
@@ -2645,7 +2707,9 @@ export function destroy() {
   state.destroyed = true;
   state.initialized = false;
   state.loadSeq += 1;
+  state.quotaSeq += 1;
   if (state.loadAbort) { try { state.loadAbort.abort(); } catch { /* noop */ } state.loadAbort = null; }
+  if (state.quotaAbort) { try { state.quotaAbort.abort(); } catch { /* noop */ } state.quotaAbort = null; }
   if (state.abort) { try { state.abort.abort(); } catch { /* noop */ } state.abort = null; }
   stopAutoTimer();
   if (state.resizeRaf) { cancelAnimationFrame(state.resizeRaf); state.resizeRaf = 0; }

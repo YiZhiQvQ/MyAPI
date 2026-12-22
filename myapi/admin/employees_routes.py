@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Request
 
-from .. import tombstones
+from .. import budgets, tombstones
 from ..auth import (
     generate_api_key,
     get_current_admin,
@@ -130,6 +130,10 @@ def create_employee(
             )
             user_id = int(cur.lastrowid)
             create_subscription_in_tx(conn, user_id, plan, amount_total=amount_q, now=now, tz_offset=tz)
+            # v1.4.5: new members get a visible 1d member budget immediately
+            # (the same amount as their default daily subscription) so the
+            # budget page and the request gate agree from the first request.
+            budgets.upsert_member_daily_rule_in_tx(conn, user_id, amount_q, now)
             if create_token:
                 token_key = _new_unique_token_key(db)
                 cur2 = conn.execute(
@@ -227,19 +231,34 @@ def update_employee(
                 params + [now, employee_id],
             )
         if amount_q is not None:
-            sub = conn.execute(
-                "SELECT id FROM user_subscriptions WHERE user_id=? AND status=1 "
-                "AND start_time<=? AND (end_time=0 OR end_time>?) ORDER BY id DESC LIMIT 1",
-                (employee_id, now, now),
-            ).fetchone()
-            if sub is not None:
-                conn.execute(
-                    "UPDATE user_subscriptions SET amount_total=?, updated_at=? WHERE id=?",
-                    (amount_q, now, int(sub["id"])),
-                )
+            # v1.4.5: the legacy daily_budget field maps onto the member's 1d
+            # budget rule (created when absent) and the legacy day subscription
+            # is re-aligned from all current rules.  This keeps the value visible
+            # in 预算管理 and prevents a positive legacy day subscription without
+            # a matching 1d rule (which would let daily_cap disable tokens at an
+            # invisible budget); month subscriptions are not overwritten by the
+            # daily-budget API.
+            # Administrators are exempt from member budgets (not listed by
+            # GET /budgets, their member rules are ignored by the relay), so do
+            # NOT create an orphan member rule for them; preserve the legacy
+            # subscription update only.
+            if int(user.get("role") or 0) >= 100:
+                sub = conn.execute(
+                    "SELECT id FROM user_subscriptions WHERE user_id=? AND status=1 "
+                    "AND start_time<=? AND (end_time=0 OR end_time>?) ORDER BY id DESC LIMIT 1",
+                    (employee_id, now, now),
+                ).fetchone()
+                if sub is not None:
+                    conn.execute(
+                        "UPDATE user_subscriptions SET amount_total=?, updated_at=? WHERE id=?",
+                        (amount_q, now, int(sub["id"])),
+                    )
+                else:
+                    plan = get_default_plan(db)
+                    create_subscription_in_tx(conn, employee_id, plan, amount_total=amount_q, now=now, tz_offset=tz)
             else:
-                plan = get_default_plan(db)
-                create_subscription_in_tx(conn, employee_id, plan, amount_total=amount_q, now=now, tz_offset=tz)
+                budgets.upsert_member_daily_rule_in_tx(conn, employee_id, amount_q, now)
+                budgets.sync_member_legacy_from_rules(conn, employee_id, now, tz_offset=tz, qpu=qpu)
 
     audit(
         db, admin, "employee.update", "employee", employee_id,
@@ -298,25 +317,36 @@ def reset_employee_quota(
     if user is None:
         raise ApiError(404, "成员不存在", "not_found")
     with db.transaction() as conn:
-        sub = conn.execute(
+        # v1.4.5: "today's quota" is the daily subscription only.  Do not reset
+        # a newer monthly/weekly subscription by mistake, and never create a
+        # legacy day subscription for a member whose budgets are managed by
+        # flexible rules without a 1d rule.
+        day_sub = conn.execute(
             "SELECT * FROM user_subscriptions WHERE user_id=? AND status=1 "
-            "AND start_time<=? AND (end_time=0 OR end_time>?) ORDER BY id DESC LIMIT 1",
+            "AND quota_reset_period='day' AND start_time<=? AND (end_time=0 OR end_time>?) "
+            "ORDER BY id DESC LIMIT 1",
             (employee_id, now, now),
         ).fetchone()
-        if sub is not None:
-            period = str(sub["quota_reset_period"] or "day")
-            next_reset = next_period_start_ts(now, period, tz) if period != "never" else 0
+        has_flex_rules = conn.execute(
+            "SELECT 1 FROM budget_rules WHERE scope='member' AND user_id=? LIMIT 1",
+            (employee_id,),
+        ).fetchone() is not None
+        if day_sub is not None:
+            next_reset = next_period_start_ts(now, "day", tz)
             conn.execute(
                 "UPDATE user_subscriptions SET amount_used=0, last_reset_at=?, next_reset_at=?, updated_at=? WHERE id=?",
-                (now, next_reset, now, int(sub["id"])),
+                (now, next_reset, now, int(day_sub["id"])),
             )
-        else:
+        elif not has_flex_rules:
             plan = get_default_plan(db)
             create_subscription_in_tx(conn, employee_id, plan, now=now, tz_offset=tz)
         conn.execute(
             "UPDATE tokens SET status=1, auto_disabled=0, updated_at=? WHERE user_id=? AND auto_disabled=1",
             (now, employee_id),
         )
+        # v1.4.5: the legacy reset-quota action resets today's usage; mirror it
+        # onto the member's flexible 1d rule so both gates agree after resets.
+        budgets.reset_member_daily_rule_if_present(conn, employee_id, now)
     audit(db, admin, "employee.reset_quota", "employee", employee_id,
           "重置成员 %s 的今日额度" % (user.get("display_name") or user.get("username")),
           ip=request_ip(request))
@@ -349,6 +379,8 @@ def delete_employee(
             tombstones.record_token(conn, token_row, now=now, actor=admin["id"])
         tombstones.record_employee(conn, user, now=now, actor=admin["id"])
         conn.execute("DELETE FROM quota_reservations WHERE user_id=?", (employee_id,))
+        # v1.4.5: member budget rules belong to the user row; remove them with the member.
+        conn.execute("DELETE FROM budget_rules WHERE scope='member' AND user_id=?", (employee_id,))
         conn.execute("DELETE FROM users WHERE id=?", (employee_id,))
     audit(db, admin, "employee.delete", "employee", employee_id,
           "删除成员 %s（同时失效其全部 API Key；历史用量记录保留，显示为已删除）"

@@ -11,11 +11,12 @@
   <meta name="myapi-tagline" content="{{ product_tagline }}">
   <meta name="myapi-owner-label" content="{{ product_owner_label }}">
   <meta name="myapi-version" content="{{ product_version }}">
-  <title>用量总览 · {{ product_name }}</title>
+  <title>数据总览 · {{ product_name }}</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/base.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/static/css/dashboard.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/static/css/admin-forms.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/css/budgets.css?v={{ asset_version }}">
   <!-- admin.css 由 app.js 在进入管理页路由时探测并按需加载，避免文件尚未就绪时产生 404 -->
   <script type="module" src="/static/js/app.js?v={{ asset_version }}"></script>
 </head>
@@ -55,7 +56,7 @@
           <nav class="crumb" aria-label="面包屑">
             <span class="crumb-root">工作台</span>
             <svg class="crumb-sep" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-            <span class="crumb-current" id="crumb-current" aria-current="page">用量总览</span>
+            <span class="crumb-current" id="crumb-current" aria-current="page">数据总览</span>
           </nav>
         </div>
         <div class="topbar-right">

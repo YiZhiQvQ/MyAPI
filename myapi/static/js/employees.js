@@ -1,7 +1,7 @@
 /* ==========================================================================
  * MyAPI Admin · employees.js
  * 成员管理：列表 / 筛选 / 新增（可选首个 API Key）/ 编辑 / 重置密码 /
- * 重置今日额度 / 启用停用 / 删除 / 用量抽屉
+ * 启用停用 / 删除 / 用量抽屉
  * Pure ES module — imports shared runtime helpers from ./core.js.
  * ========================================================================== */
 
@@ -20,7 +20,6 @@ import {
   formatDateTime,
   renderAvatar,
   copyText,
-  budgetStatusMeta,
   debounce,
 } from './core.js';
 
@@ -47,7 +46,6 @@ function freshState() {
     loading: true,
     error: '',
     filters: { q: '', status: 'all' },
-    defaultBudget: null,
     busy: new Set(),
   };
 }
@@ -345,7 +343,7 @@ function shellHtml() {
     <header class="adm-head">
       <div class="adm-head-main">
         <h1 class="adm-title">成员管理</h1>
-        <p class="adm-sub">管理成员账号、每日预算与访问权限</p>
+        <p class="adm-sub">管理成员账号与访问权限</p>
       </div>
       <div class="adm-actions">
         <button type="button" class="icon-btn bare adm-refresh" data-action="refresh" aria-label="刷新成员列表" title="刷新列表">${icon('refresh', 18)}</button>
@@ -396,9 +394,7 @@ function renderStats() {
   const todayCalls = items.reduce((sum, it) => sum + num(it.today_calls), 0);
   const month = items.reduce((sum, it) => sum + num(it.month_spend), 0);
   const monthCalls = items.reduce((sum, it) => sum + num(it.month_calls), 0);
-  const warning = items.filter((it) => it.budget_status === 'warning').length;
-  const over = items.filter((it) => it.budget_status === 'over').length;
-  const alerts = warning + over;
+  const enabledPct = items.length ? (active / items.length) * 100 : 0;
   box.innerHTML = `
     <div class="adm-stat">
       <div class="adm-stat-head"><span class="adm-stat-label">成员 · 当前筛选</span><span class="adm-stat-ico is-blue">${icon('users', 16)}</span></div>
@@ -410,41 +406,16 @@ function renderStats() {
       <div class="adm-stat-val">${esc(formatMoney(today))}</div>
       <div class="adm-stat-sub">今日调用 ${esc(formatNumber(todayCalls))} 次 · 实时统计</div>
     </div>
-    <div class="adm-stat${alerts > 0 ? ' is-warn' : ''}">
-      <div class="adm-stat-head"><span class="adm-stat-label">预算预警</span><span class="adm-stat-ico ${alerts > 0 ? 'is-amber' : 'is-muted'}">${icon('alert', 16)}</span></div>
-      <div class="adm-stat-val${alerts > 0 ? ' is-warning-text' : ''}">${esc(formatNumber(alerts))}<span class="adm-stat-unit">人</span></div>
-      <div class="adm-stat-sub">${warning} 人接近上限（≥80%） · ${over} 人已超限${alerts === 0 ? ' · 预算充足' : ''}</div>
+    <div class="adm-stat">
+      <div class="adm-stat-head"><span class="adm-stat-label">启用成员</span><span class="adm-stat-ico is-mint">${icon('check-circle', 16)}</span></div>
+      <div class="adm-stat-val">${esc(formatNumber(active))}<span class="adm-stat-unit">人</span></div>
+      <div class="adm-stat-sub">共 ${esc(formatNumber(items.length))} 名成员 · 启用率 ${esc(formatNumber(enabledPct, 0))}%</div>
     </div>
     <div class="adm-stat">
       <div class="adm-stat-head"><span class="adm-stat-label">本月消费合计</span><span class="adm-stat-ico is-violet">${icon('trend-up', 16)}</span></div>
       <div class="adm-stat-val">${esc(formatMoney(month))}</div>
       <div class="adm-stat-sub">本月调用 ${esc(formatNumber(monthCalls))} 次 · 自 1 日起</div>
     </div>`;
-}
-
-function budgetCell(item) {
-  const limit = num(item.daily_limit);
-  const spent = num(item.today_spend);
-  const status = String(item.budget_status || '');
-  const meta = budgetStatusMeta(status);
-  if (status === 'no_budget' || limit <= 0) {
-    return `<div class="adm-budget" title="未设置有效日预算（${esc(meta.label)}）">
-      <div class="adm-budget-line"><span class="adm-budget-val">${esc(formatMoney(spent))}</span><span class="adm-budget-total">未设预算</span></div>
-      <div class="adm-progress tone-muted" role="presentation"><i style="width:0%"></i></div>
-    </div>`;
-  }
-  const pct = Math.max(0, num(item.budget_pct));
-  const width = Math.min(100, pct);
-  const tone = status === 'over' ? 'danger' : status === 'warning' ? 'warning' : status === 'disabled' ? 'muted' : 'normal';
-  const pctText = `${formatPercent(pct, pct >= 100 ? 0 : 1)}`;
-  const stateLabel = status === 'over' ? '已超限' : status === 'warning' ? '接近上限' : '正常';
-  return `<div class="adm-budget" title="今日已用 ${esc(formatMoney(spent))} / 日预算 ${esc(formatMoney(limit))} · ${esc(stateLabel)}">
-    <div class="adm-budget-line">
-      <span class="adm-budget-val">${esc(formatMoney(spent))}</span><span class="adm-budget-sep">/</span><span class="adm-budget-total">${esc(formatMoney(limit))}</span>
-      <span class="adm-budget-pct tone-${tone}">${esc(pctText)}</span>
-    </div>
-    <div class="adm-progress tone-${tone}" role="progressbar" aria-label="今日预算使用进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.min(100, pct))}"><i style="width:${width > 0 ? Math.max(width, 2).toFixed(1) : 0}%"></i></div>
-  </div>`;
 }
 
 function tokenCell(item) {
@@ -460,7 +431,6 @@ function rowHtml(item) {
   const active = Number(item.status) === 1;
   const isSelf = ctxRef && ctxRef.user && Number(ctxRef.user.id) === id;
   const isAdmin = Number(item.role) >= 100;
-  const limit = num(item.daily_limit);
   return `<tr data-id="${id}" class="${active ? '' : 'is-off'}">
     <td>
       <button type="button" class="adm-user adm-user-btn" data-action="usage" data-id="${id}" title="查看 ${esc(name)} 的用量详情" aria-label="查看 ${esc(name)} 的用量详情">
@@ -474,8 +444,6 @@ function rowHtml(item) {
     <td>${active
       ? '<span class="badge badge-success"><span class="dot"></span>启用</span>'
       : '<span class="badge badge-neutral"><span class="dot"></span>停用</span>'}</td>
-    <td class="num">${limit > 0 ? esc(formatMoney(limit)) : '<span class="muted-2">未设预算</span>'}</td>
-    <td>${budgetCell(item)}</td>
     <td class="num cell-strong">${esc(formatMoney(item.month_spend))}</td>
     <td class="num"><span class="adm-two-line"><b>${esc(formatNumber(item.month_calls))}</b><small>今日 ${esc(formatNumber(item.today_calls))}</small></span></td>
     <td class="num">${tokenCell(item)}</td>
@@ -509,7 +477,7 @@ function renderList() {
     box.innerHTML = `${strip}${emptyStateHtml({
       iconName: 'users',
       title: filtered ? '没有符合条件的成员' : '还没有成员',
-      desc: filtered ? '请调整搜索关键词或状态筛选' : '新增成员后可设置每日预算，并同时创建首个 API Key',
+      desc: filtered ? '请调整搜索关键词或状态筛选' : '新增成员后可创建首个 API Key，并按需分配访问权限',
       action: filtered
         ? `<button type="button" class="btn btn-outline btn-sm" data-action="reset-filters">${icon('rotate', 15)}清空筛选</button>`
         : `<button type="button" class="btn btn-primary btn-sm" data-action="add-employee">${icon('plus', 15)}新增成员</button>`,
@@ -524,8 +492,6 @@ function renderList() {
           <tr>
             <th scope="col">成员</th>
             <th scope="col">状态</th>
-            <th scope="col">日预算</th>
-            <th scope="col">今日已用</th>
             <th scope="col">本月消费</th>
             <th scope="col">调用次数</th>
             <th scope="col" title="启用 / 总数">令牌</th>
@@ -557,15 +523,6 @@ function updateChrome() {
 /* --------------------------------------------------------------------------
  * Data loading
  * ------------------------------------------------------------------------ */
-async function loadDefaultBudget() {
-  try {
-    const settings = await api('/api/admin/settings');
-    if (!alive) return;
-    const value = Number(settings && settings.default_daily_budget);
-    if (Number.isFinite(value)) state.defaultBudget = value;
-  } catch { /* optional hint only */ }
-}
-
 async function load({ silent = false } = {}) {
   if (!alive || !state) return;
   const seq = ++loadSeq;
@@ -602,7 +559,7 @@ async function load({ silent = false } = {}) {
 }
 
 /* --------------------------------------------------------------------------
- * Row actions: usage / reset password / reset quota / toggle / delete
+ * Row actions: usage / reset password / toggle / delete
  * ------------------------------------------------------------------------ */
 function openUsage(emp) {
   if (!emp) return;
@@ -634,14 +591,7 @@ async function openUsageFallback(emp) {
     const data = await api(`/api/admin/employees/${Number(emp.id)}/usage`);
     if (!handle.isOpen || !alive) return;
     const s = (data && data.summary) || {};
-    const e = (data && data.employee) || emp;
-    const limit = num(e.daily_limit);
-    const spent = num(e.today_spend);
-    const pct = limit > 0 ? Math.min(100, (spent / limit) * 100) : 0;
-    const tone = pct >= 100 ? 'danger' : pct >= 80 ? 'warning' : 'normal';
     handle.setContent(`<div class="adm-usage-fallback">
-      <div class="adm-notice is-info">${icon('info', 16)}<div>今日预算：<b>${esc(formatMoney(spent))}</b> / ${limit > 0 ? esc(formatMoney(limit)) : '未设预算'}${limit > 0 ? `（${esc(formatPercent(pct, 1))}）` : ''}；区间用量基于默认时间范围</div></div>
-      ${limit > 0 ? `<div class="adm-progress tone-${tone} lg" role="progressbar" aria-label="今日预算使用进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
       <div class="adm-stats">
         <div class="adm-stat"><div class="adm-stat-head"><span class="adm-stat-label">区间消费</span><span class="adm-stat-ico is-blue">${icon('coins', 16)}</span></div><div class="adm-stat-val">${esc(formatMoney(s.spend))}</div><div class="adm-stat-sub">调用 ${esc(formatNumber(s.calls))} 次</div></div>
         <div class="adm-stat"><div class="adm-stat-head"><span class="adm-stat-label">成功率</span><span class="adm-stat-ico is-mint">${icon('activity', 16)}</span></div><div class="adm-stat-val">${s.success_rate === null || s.success_rate === undefined ? '—' : esc(formatPercent(s.success_rate, 1))}</div><div class="adm-stat-sub">失败 ${esc(formatNumber(s.failed_calls))} 次</div></div>
@@ -653,20 +603,6 @@ async function openUsageFallback(emp) {
     if (!handle.isOpen || !alive) return;
     handle.setContent(`<div class="state is-error is-compact" role="alert"><span class="state-icon">${icon('alert', 20)}</span><div class="state-title">用量详情加载失败</div><p class="state-desc">${esc((err && err.message) || '请稍后重试')}</p></div>`);
   }
-}
-
-async function resetQuota(emp) {
-  const name = emp.display_name || emp.username || '该成员';
-  const ok = await confirmDialog({
-    title: '重置今日额度？',
-    message: `将把「${name}」当前订阅的已用额度归零，并恢复其因预算自动停用的令牌；\n\n重置后本周期将从此刻重新累计消费；已产生的用量记录与账单不会被删除`,
-    confirmText: '重置今日额度',
-    icon: 'rotate',
-  });
-  if (!ok || !alive) return;
-  const resp = await api(`/api/admin/employees/${Number(emp.id)}/reset-quota`, { method: 'POST', body: {} });
-  toast((resp && resp.message) || '今日额度已重置', 'success');
-  await load({ silent: true });
 }
 
 async function toggleEmployee(emp) {
@@ -724,7 +660,6 @@ async function runRowAction(action, emp) {
   state.busy.add(key);
   try {
     if (action === 'reset-password') await openResetPassword(emp);
-    else if (action === 'reset-quota') await resetQuota(emp);
     else if (action === 'toggle') await toggleEmployee(emp);
     else if (action === 'delete') await deleteEmployee(emp);
   } catch (err) {
@@ -747,11 +682,6 @@ function openEmployeeForm(emp = null) {
   if (!alive) return;
   const isEdit = !!emp;
   const isSelf = isEdit && ctxRef && ctxRef.user && Number(ctxRef.user.id) === Number(emp.id);
-  const defBudget = state.defaultBudget;
-  const budgetPlaceholder = defBudget !== null && defBudget !== undefined
-    ? `留空使用系统默认 ¥${Number(defBudget).toFixed(2)}`
-    : '留空使用系统默认日预算';
-  const budgetValue = isEdit ? String(num(emp.daily_limit)) : '';
   const body = `
     <div class="adm-form-error" role="alert" hidden></div>
     <div class="adm-form-section">
@@ -781,22 +711,13 @@ function openEmployeeForm(emp = null) {
           <p class="field-error" data-error-for="email" role="alert"></p>
         </div>
         <div class="field">
-          <label class="field-label" for="emp-budget">每日预算 <span class="req">*</span></label>
-          <div class="input-affix">
-            <span class="affix">¥</span>
-            <input id="emp-budget" name="daily_budget" data-field="daily_budget" class="input" type="number" inputmode="decimal" min="0" max="1000000000" step="0.01" value="${esc(budgetValue)}" placeholder="${esc(budgetPlaceholder)}">
-          </div>
-          <p class="field-hint">${isEdit ? '保存后立即更新当前预算；设为 0 时该成员的调用会被预算拦截' : '留空使用默认日预算；设为 0 时该成员的调用会被预算拦截'}</p>
-          <p class="field-error" data-error-for="daily_budget" role="alert"></p>
-        </div>
-        <div class="field">
           <label class="field-label" for="emp-status">账号状态</label>
           <select id="emp-status" name="status" class="select">${statusOptions(emp ? emp.status : 1, isSelf)}</select>
           <p class="field-hint">${isSelf ? '当前登录账号不能停用或删除' : '停用后成员无法登录，令牌也不能调用'}</p>
         </div>
         <div class="field span-2">
           <label class="field-label" for="emp-note">备注</label>
-          <textarea id="emp-note" name="note" class="textarea" rows="2" maxlength="500" placeholder="内部备注，例如所属项目、预算说明…">${esc(emp ? (emp.note || '') : '')}</textarea>
+          <textarea id="emp-note" name="note" class="textarea" rows="2" maxlength="500" placeholder="内部备注，例如所属项目、职责说明…">${esc(emp ? (emp.note || '') : '')}</textarea>
           <p class="field-error" data-error-for="note" role="alert"></p>
         </div>
       </div>
@@ -825,7 +746,7 @@ function openEmployeeForm(emp = null) {
 
   mountFormModal({
     title: isEdit ? `编辑成员 · ${emp.display_name || emp.username}` : '新增成员',
-    subtitle: isEdit ? '修改成员资料与每日预算；用户名不可修改' : '创建成员账号并设置每日预算，可同时创建首个 API Key',
+    subtitle: isEdit ? '修改成员资料与访问权限；用户名不可修改' : '创建成员账号与访问权限，可同时创建首个 API Key',
     size: 'lg',
     body,
     submitText: isEdit ? '保存修改' : '创建成员',
@@ -843,7 +764,6 @@ function openEmployeeForm(emp = null) {
       const displayName = readField(form, 'display_name').trim();
       const email = readField(form, 'email').trim();
       const status = Number(readField(form, 'status')) === 2 ? 2 : 1;
-      const budgetRaw = readField(form, 'daily_budget').trim();
       if (!isEdit) {
         if (!/^[A-Za-z0-9_.-]{2,32}$/.test(username)) errors.username = '用户名需为 2–32 位字母、数字、下划线、点或短横线';
         const password = readField(form, 'password');
@@ -853,14 +773,6 @@ function openEmployeeForm(emp = null) {
       if (!displayName) errors.display_name = '请输入姓名或显示名';
       else if (displayName.length > 64) errors.display_name = '姓名不能超过 64 个字符';
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = '邮箱格式不正确';
-      let budget;
-      if (budgetRaw === '') {
-        if (isEdit) errors.daily_budget = '请输入每日预算（元），可填写 0';
-      } else {
-        budget = Number(budgetRaw);
-        if (!Number.isFinite(budget) || budget < 0 || budget > 1e9) errors.daily_budget = '请输入 0–1,000,000,000 之间的金额';
-        else budget = Math.round(budget * 100) / 100;
-      }
       let createToken = false;
       let tokenName = '默认密钥';
       let allowIps = '';
@@ -889,7 +801,6 @@ function openEmployeeForm(emp = null) {
           status,
           create_token: createToken,
         };
-        if (budget !== undefined) payload.daily_budget = budget;
         if (createToken) { payload.token_name = tokenName; payload.allow_ips = allowIps; }
         const resp = await api('/api/admin/employees', { method: 'POST', body: payload });
         handle.close();
@@ -912,7 +823,6 @@ function openEmployeeForm(emp = null) {
           email,
           note: readField(form, 'note').trim(),
         };
-        if (budget !== undefined) payload.daily_budget = budget;
         if (!isSelf) payload.status = status;
         const resp = await api(`/api/admin/employees/${Number(emp.id)}`, { method: 'PATCH', body: payload });
         handle.close();
@@ -930,7 +840,7 @@ function openResetPassword(emp) {
   const name = emp.display_name || emp.username || '该成员';
   const body = `
     <div class="adm-form-error" role="alert" hidden></div>
-    <div class="adm-notice is-info">${icon('info', 16)}<div>将重置 <b>${esc(name)}</b>（@${esc(emp.username || '')}）的登录密码；重置后该成员需使用新密码登录；其 API Key、用量与预算不受影响</div></div>
+    <div class="adm-notice is-info">${icon('info', 16)}<div>将重置 <b>${esc(name)}</b>（@${esc(emp.username || '')}）的登录密码；重置后该成员需使用新密码登录；其 API Key 与用量记录不受影响</div></div>
     <div class="adm-form-grid">
       <div class="field">
         <label class="field-label" for="emp-new-password">新密码 <span class="req">*</span></label>
@@ -1043,7 +953,6 @@ function onRootClick(event) {
       { action: 'edit', icon: 'edit', label: '编辑成员' },
       { divider: true },
       { action: 'reset-password', icon: 'lock', label: '重置密码' },
-      { action: 'reset-quota', icon: 'rotate', label: '重置今日额度' },
       { action: 'toggle', icon: 'power', label: active ? '停用成员' : '启用成员', danger: active, disabled: active && isSelf, disabledHint: '当前登录账号不能停用' },
       { divider: true },
       { action: 'delete', icon: 'trash', label: '删除成员', danger: true, locked: !canDelete, disabledHint: deleteHint },
@@ -1106,7 +1015,6 @@ export async function render(container, ctx) {
   renderStats();
   renderList();
   updateChrome();
-  loadDefaultBudget();
   await load();
 }
 

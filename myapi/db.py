@@ -457,3 +457,15 @@ def init_database(
         _tombstones.backfill_orphans(db)
     except Exception:  # a display-only migration must never block startup
         pass
+    # v1.4.5: map legacy active daily/monthly subscriptions to flexible member
+    # budget rules (1d/1m) for members that have no rules yet.  Idempotent; a
+    # failure must never block startup (the legacy subscription gate remains as
+    # the fallback).  Local import avoids a db <-> budgets import cycle.
+    try:
+        from . import budgets as _budgets
+
+        _budgets.sync_legacy_subscription_rules(db)
+    except Exception:
+        import logging
+
+        logging.getLogger("myapi.db").exception("budget rule sync from legacy subscriptions failed")

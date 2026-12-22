@@ -314,6 +314,46 @@
 .kpi-today.tone-warning .kpi-today-meta span:last-child { color: var(--warning); }
 .kpi-today.tone-danger .kpi-today-meta span:last-child { color: var(--danger); }
 
+/* Channel quota KPI — async: big primary line + secondary line + update time.
+   Every line clips with an ellipsis so loading/loaded states keep a stable height. */
+.kpi-quota-primary {
+  margin-top: 9px;
+  min-width: 0;
+  font-family: var(--font-sans);
+  font-size: clamp(19px, 1.55vw, 24px);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-quota-primary.is-muted { color: var(--text-3); font-weight: 550; }
+.kpi-quota-secondary {
+  margin-top: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpi-quota-secondary.is-muted { color: var(--text-3); }
+.kpi-quota-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
 .kpi-skeleton { min-height: 146px; pointer-events: none; }
 .sk-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .kpi-skeleton .skeleton.skeleton-text { height: 11px; }
@@ -611,15 +651,14 @@ button.attention-item:hover .attn-arrow { color: var(--text); transform: transla
 }
 .emp-table td { padding: 11px 8px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; font-size: 13px; color: var(--text-2); }
 .emp-table tbody tr:last-child td { border-bottom: 0; }
-.emp-table .col-emp { width: 23%; padding-left: 8px; }
-.emp-table .col-budget { width: 16.5%; }
-.emp-table .col-spend { width: 11%; }
-.emp-table .col-calls { width: 8.5%; }
-.emp-table .col-tokens { width: 9.5%; }
-.emp-table .col-success { width: 7.5%; }
-.emp-table .col-last { width: 10%; }
-.emp-table .col-spark { width: 8.5%; }
-.emp-table .col-arrow { width: 4%; padding-right: 2px; text-align: right; }
+.emp-table .col-emp { width: 28%; padding-left: 8px; }
+.emp-table .col-spend { width: 13%; }
+.emp-table .col-calls { width: 10.5%; }
+.emp-table .col-tokens { width: 11%; }
+.emp-table .col-success { width: 9%; }
+.emp-table .col-last { width: 11.5%; }
+.emp-table .col-spark { width: 12%; }
+.emp-table .col-arrow { width: 5%; padding-right: 2px; text-align: right; }
 .emp-row { cursor: pointer; transition: background 0.14s ease; outline: none; }
 .emp-row:hover { background: #f8faff; }
 .emp-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; background: #f8faff; }

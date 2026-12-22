@@ -116,6 +116,27 @@ CREATE TABLE IF NOT EXISTS user_subscriptions (
 
 CREATE INDEX IF NOT EXISTS idx_subs_user_status ON user_subscriptions(user_id, status);
 
+-- v1.4.5: flexible usage budgets.  A rule is either a per-member cap
+-- (scope='member', user_id=member id) or a site-wide total cap
+-- (scope='global', user_id=0), for one of three periods:
+--   '5h' = rolling last 5 hours, '1d' = local natural day, '1m' = local natural month.
+-- amount_quota is in billing quota units (same as logs.quota); reset_at is an
+-- optional admin "reset usage" marker (effective window start = max(natural
+-- window start, reset_at)).  Legacy user_subscriptions remain as a fallback for
+-- rows/members without flexible rules; see myapi/budgets.py.
+CREATE TABLE IF NOT EXISTS budget_rules (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope        TEXT NOT NULL DEFAULT 'member',      -- member | global
+    user_id      INTEGER NOT NULL DEFAULT 0,          -- member user id; 0 for global
+    period       TEXT NOT NULL,                       -- 5h | 1d | 1m
+    amount_quota INTEGER NOT NULL DEFAULT 0,          -- cap in quota units
+    reset_at     INTEGER NOT NULL DEFAULT 0,          -- manual usage-reset marker
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    UNIQUE(scope, user_id, period)
+);
+CREATE INDEX IF NOT EXISTS idx_budget_rules_scope ON budget_rules(scope, user_id);
+
 CREATE TABLE IF NOT EXISTS logs (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id              INTEGER NOT NULL,

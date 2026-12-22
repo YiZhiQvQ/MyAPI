@@ -24,7 +24,8 @@ import { BRAND } from './brand.js';
  * Route table
  * ------------------------------------------------------------------------ */
 const ROUTES = [
-  { key: 'overview', label: '用量总览', icon: 'overview', group: 'monitor', file: './dashboard.js', admin: false },
+  { key: 'overview', label: '数据总览', icon: 'overview', group: 'monitor', file: './dashboard.js', admin: false },
+  { key: 'budgets', label: '预算管理', icon: 'wallet', group: 'monitor', file: './budgets.js', admin: true },
   { key: 'employees', label: '成员管理', icon: 'users', group: 'monitor', file: './employees.js', admin: true },
   { key: 'logs', label: '用量明细', icon: 'list', group: 'monitor', file: './logs.js', admin: true },
   { key: 'tokens', label: '令牌管理', icon: 'key', group: 'config', file: './tokens.js', admin: true },
@@ -449,7 +450,7 @@ function renderRouteError(routeKey, error, isImportError) {
   const title = isImportError ? '页面模块尚未就绪' : '页面加载失败';
   const desc = isImportError
     ? `「${route.label}」所用的页面模块（${fileName}）尚未提供或加载失败；请确认静态资源已完整部署后重试`
-    : `「${route.label}」在渲染时遇到问题；你可以重试，或先返回用量总览`;
+    : `「${route.label}」在渲染时遇到问题；你可以重试，或先返回数据总览`;
   const mount = document.createElement('div');
   mount.className = 'page route-error-page';
   mount.innerHTML = `
@@ -463,7 +464,7 @@ function renderRouteError(routeKey, error, isImportError) {
       </details>
       <div class="state-actions">
         <button type="button" class="btn btn-primary btn-sm" data-route-retry>${icon('refresh', 15)}重新加载</button>
-        <button type="button" class="btn btn-outline btn-sm" data-route-home>${routeKey === 'overview' ? '刷新总览' : '返回用量总览'}</button>
+        <button type="button" class="btn btn-outline btn-sm" data-route-home>${routeKey === 'overview' ? '刷新总览' : '返回数据总览'}</button>
       </div>
     </div>`;
   bindRouteErrorActions(mount, routeKey, true);

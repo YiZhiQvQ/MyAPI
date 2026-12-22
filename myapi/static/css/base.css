@@ -249,6 +249,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
  * only ~9 px tall while route/layers were ~14 px.  Values are measured from
  * each SVG glyph's getBBox() in its 24-unit viewBox (18 px rendered size). */
 .nav-link[data-route="overview"] .icon { transform: translate(0.00px, -1.20px) scale(1.071); }
+.nav-link[data-route="budgets"] .icon { transform: translate(0.00px, -0.40px) scale(1.071); }
 .nav-link[data-route="employees"] .icon { transform: translate(-0.07px, -0.33px) scale(0.978); }
 .nav-link[data-route="logs"] .icon { transform: translate(0.20px, 0.00px) scale(1.040); }
 .nav-link[data-route="tokens"] .icon { transform: translate(0.36px, 0.09px) scale(1.197); }
