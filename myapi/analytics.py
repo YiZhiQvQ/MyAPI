@@ -574,6 +574,95 @@ def log_model_counts(db: Database) -> Dict[str, int]:
     return counts
 
 
+MODEL_PERF_WINDOW_SECONDS = 300
+
+
+def empty_model_perf(window_seconds: int = MODEL_PERF_WINDOW_SECONDS) -> Dict[str, Any]:
+    """Zero-sample shape of ``recent_model_perf`` for one model."""
+    return {
+        "window_seconds": int(window_seconds),
+        "calls": 0,
+        "avg_ttft_ms": None,
+        "ttft_samples": 0,
+        "tps": None,
+        "tps_samples": 0,
+        "output_tokens": 0,
+    }
+
+
+def recent_model_perf(
+    db: Database,
+    now: Optional[int] = None,
+    window_seconds: int = MODEL_PERF_WINDOW_SECONDS,
+) -> Dict[str, Dict[str, Any]]:
+    """Per-model TTFT and output throughput over the last ``window_seconds``.
+
+    Used by the model-management page ("近 5 分钟" performance chips).  Window
+    is ``logs.created_at`` in ``[now - window, now]`` (a row is written when the
+    request finishes) and only successful calls (``status=1``) count.
+
+    - ``avg_ttft_ms`` / ``ttft_samples``: mean ``first_token_ms`` over
+      **streaming** successes with a positive first-token time.  Non-stream
+      rows store the whole elapsed time in ``first_token_ms`` (there is no
+      independent first-token moment), so they are excluded from TTFT.
+    - ``tps`` / ``tps_samples`` / ``output_tokens``: output tokens divided by
+      generation seconds, summed first then divided (weighted average):
+      streaming uses ``use_time - first_token_ms/1000`` (decode phase only);
+      non-stream has no TTFT boundary and uses the full ``use_time``.  Rows
+      with no output tokens or a non-positive generation time are skipped.
+    - ``calls``: all successful calls in the window.
+    """
+    window = max(1, int(window_seconds))
+    end = int(now) if now is not None else now_ts()
+    start = end - window
+    rows = db.query(
+        "SELECT model_name, stream, first_token_ms, use_time, completion_tokens "
+        "FROM logs WHERE created_at >= ? AND created_at <= ? AND status=1",
+        (start, end),
+    )
+    agg: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        name = str(r.get("model_name") or "").strip()
+        if not name:
+            continue
+        a = agg.setdefault(name, {
+            "calls": 0, "ttft_n": 0, "ttft_sum": 0,
+            "tps_tokens": 0, "tps_seconds": 0.0, "tps_n": 0,
+        })
+        a["calls"] += 1
+        stream = int(r.get("stream") or 0) == 1
+        ft_raw = r.get("first_token_ms")
+        ft = int(ft_raw) if ft_raw is not None else 0
+        use = float(r.get("use_time") or 0.0)
+        out = int(r.get("completion_tokens") or 0)
+        if stream and ft > 0:
+            a["ttft_n"] += 1
+            a["ttft_sum"] += ft
+        gen_seconds = 0.0
+        if out > 0:
+            if stream:
+                if ft > 0 and use * 1000.0 > ft:
+                    gen_seconds = use - ft / 1000.0
+            elif use > 0:
+                gen_seconds = use
+        if gen_seconds > 0:
+            a["tps_tokens"] += out
+            a["tps_seconds"] += gen_seconds
+            a["tps_n"] += 1
+    result: Dict[str, Dict[str, Any]] = {}
+    for name, a in agg.items():
+        result[name] = {
+            "window_seconds": window,
+            "calls": a["calls"],
+            "avg_ttft_ms": int(round(a["ttft_sum"] / a["ttft_n"])) if a["ttft_n"] else None,
+            "ttft_samples": a["ttft_n"],
+            "tps": round(a["tps_tokens"] / a["tps_seconds"], 1) if a["tps_seconds"] > 0 else None,
+            "tps_samples": a["tps_n"],
+            "output_tokens": a["tps_tokens"],
+        }
+    return result
+
+
 def _log_where(
     user_ids: Sequence[int],
     start_ts: int,

@@ -128,6 +128,7 @@ def _item(
     manifest: Dict[str, Any],
     channel_rows: Sequence[Dict[str, Any]],
     log_count: int,
+    recent: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     name = str(row.get("model_name") or "")
     cfg = manifest["cfg"]
@@ -155,6 +156,8 @@ def _item(
         # Fields stay for API compatibility; only the UI's generic guard uses them.
         "can_delete": True,
         "delete_block_reason": None,
+        # Last-5-minute live performance (TTFT / output TPS) for the model card.
+        "recent_5m": recent if recent is not None else analytics.empty_model_perf(),
     }
 
 
@@ -165,7 +168,8 @@ def _item_by_id(db: Database, model_id: int, now: Optional[int] = None) -> Dict[
     manifest = _manifest(db, now=now)
     channel_rows = db.query("SELECT * FROM channels ORDER BY id")
     log_count = int(db.scalar("SELECT COUNT(*) FROM logs WHERE model_name=?", (row["model_name"],), default=0) or 0)
-    return _item(db, row, manifest, channel_rows, log_count)
+    perf = analytics.recent_model_perf(db, now=manifest["now"])
+    return _item(db, row, manifest, channel_rows, log_count, recent=perf.get(str(row.get("model_name") or "")))
 
 
 def _parse_model_name(value: Any) -> str:
@@ -402,7 +406,15 @@ def list_models(
     counts: Dict[str, int] = {}
     if rows:
         counts = analytics.log_model_counts(db)
-    items = [_item(db, row, manifest, channel_rows, counts.get(str(row.get("model_name") or ""), 0)) for row in rows]
+    perf = analytics.recent_model_perf(db, now=manifest["now"]) if rows else {}
+    items = [
+        _item(
+            db, row, manifest, channel_rows,
+            counts.get(str(row.get("model_name") or ""), 0),
+            recent=perf.get(str(row.get("model_name") or "")),
+        )
+        for row in rows
+    ]
     return {"items": items, "meta": manifest["meta"]}
 
 
@@ -632,6 +644,9 @@ def delete_model(
             for r in _rows(conn, "SELECT model_name FROM models ORDER BY id")
             if r.get("model_name")
         }
+        # Tokens imported with an explicit whitelist are recorded here and never
+        # auto-extended, even if their whitelist covers every current model.
+        strict_ids = model_registry.strict_limit_token_ids(conn)
         channel_rows = _rows(conn, "SELECT * FROM channels ORDER BY id")
         all_token_rows = _rows(
             conn,
@@ -692,11 +707,15 @@ def delete_model(
                 continue
             remaining = [n for n in limits if n != model_name]
             if not remaining and int(tok.get("model_limits_enabled") or 0) == 1:
-                if "*" not in limits and known_models.issubset(set(limits)):
-                    # "All models" token: it covered every known model (the
-                    # product auto-appends new models to such tokens), so after
-                    # deleting the last one it becomes unrestricted — same
-                    # intent.  Flip the flag explicitly so the UI shows 不限
+                if (
+                    "*" not in limits
+                    and int(tok["id"]) not in strict_ids
+                    and known_models.issubset(set(limits))
+                ):
+                    # "All models" token: it is auto-extended with every new
+                    # model (strict imported whitelists are excluded above), so
+                    # after deleting the last one it becomes unrestricted —
+                    # same intent.  Flip the flag explicitly so the UI shows 不限
                     # instead of an inconsistent enabled+empty state.
                     unrestricted_tokens.append({"id": int(tok["id"]), "name": str(tok.get("name") or "")})
                     continue
@@ -770,15 +789,17 @@ def delete_model(
             {"reason": "model_delete", "model_id": model_id, "model_name": model_name},
             ip=request_ip(request),
         )
+    def _join_names(items: List[Dict[str, Any]]) -> str:
+        names = [i["name"] or ("#%d" % i["id"]) for i in items]
+        if len(names) > 5:
+            return "、".join(names[:5]) + " 等 %d 个" % len(names)
+        return "、".join(names)
+
     message = "已删除模型「%s」" % model_name
     if auto_disabled_channels:
-        message += "；已自动停用失去全部模型的渠道：%s" % "、".join(
-            i["name"] or ("#%d" % i["id"]) for i in auto_disabled_channels
-        )
+        message += "；已自动停用失去全部模型的渠道：%s" % _join_names(auto_disabled_channels)
     if auto_disabled_tokens:
-        message += "；已自动停用仅允许该模型的令牌：%s" % "、".join(
-            i["name"] or ("#%d" % i["id"]) for i in auto_disabled_tokens
-        )
+        message += "；已自动停用仅允许该模型的令牌：%s" % _join_names(auto_disabled_tokens)
     if unrestricted_tokens:
         message += "；%d 个原「全模型」令牌已改为不限模型" % len(unrestricted_tokens)
     result: Dict[str, Any] = {"ok": True, "message": message}

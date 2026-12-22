@@ -192,17 +192,26 @@ def split_csv_list(raw: Any) -> List[str]:
 
 
 def validate_allow_ips(raw: Any) -> str:
-    """Validate comma/newline/space separated CIDRs or IPs, returning normalized text."""
+    """Validate comma/newline/space separated CIDRs or IPs.
+
+    Returns the list **as the admin typed it** (line breaks, commas/spaces and
+    bare IPs preserved) after validating every entry.  Only CRLF line endings
+    and trailing whitespace are normalized.  The whitelist is enforced by
+    splitting on whitespace/commas (``auth._split_list``), so rewriting bare
+    IPs to ``/32`` or flattening newlines into commas was unnecessary — and it
+    made the token edit form impossible to keep in the formatting the admin
+    entered (every save rewrote it).
+    """
     if raw is None:
         return ""
     if isinstance(raw, (list, tuple)):
-        text = ",".join(str(x).strip() for x in raw if str(x).strip())
+        text = "\n".join(str(x).strip() for x in raw if str(x).strip())
     else:
-        text = str(raw).strip()
+        text = str(raw).replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(line.rstrip() for line in text.split("\n")).strip()
     if not text:
         return ""
     parts = [p for p in re.split(r"[\s,]+", text) if p]
-    cleaned: List[str] = []
     for part in parts:
         try:
             ipaddress.ip_network(part, strict=False)
@@ -211,9 +220,7 @@ def validate_allow_ips(raw: Any) -> str:
                 400,
                 "IP 白名单格式无效：%s（请填写 IP 或 CIDR，例如 192.168.0.0/16）" % part,
             )
-        network = ipaddress.ip_network(part, strict=False)
-        cleaned.append(str(network))
-    return ",".join(cleaned)
+    return text
 
 
 def get_default_plan(db: Database) -> Dict[str, Any]:

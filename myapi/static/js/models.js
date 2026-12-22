@@ -260,6 +260,35 @@ function modelCardHtml(model) {
     : `<div class="adm-model-lock-note" title="${esc(deleteReason)}">${icon('lock', 12)}<span>不可删除：${esc(deleteReason)}</span></div>`;
   const summaryText = pricing.priceSummary || (pricing.mode === 'custom' ? '自定义计费表达式' : (pricing.expression || '使用默认兜底表达式'));
   const exprText = pricing.mode === 'custom' ? (pricing.customExpression || pricing.expression || '') : '';
+  // 近 5 分钟性能：流式成功调用的平均首字 TTFT + 输出吞吐 TPS（非流式无独立首字，不计入 TTFT）。
+  const recent = (model.recent_5m && typeof model.recent_5m === 'object') ? model.recent_5m : {};
+  const rCalls = Math.max(0, Math.round(num(recent.calls)));
+  const rTtftRaw = recent.avg_ttft_ms;
+  const rTtft = rTtftRaw !== null && rTtftRaw !== undefined && Number.isFinite(Number(rTtftRaw)) ? Number(rTtftRaw) : null;
+  const rTpsRaw = recent.tps;
+  const rTps = rTpsRaw !== null && rTpsRaw !== undefined && Number.isFinite(Number(rTpsRaw)) ? Number(rTpsRaw) : null;
+  const rTtftN = Math.max(0, Math.round(num(recent.ttft_samples)));
+  const rTpsN = Math.max(0, Math.round(num(recent.tps_samples)));
+  const rTtftText = rTtft === null ? '—' : (rTtft >= 1000 ? `${(rTtft / 1000).toFixed(2)} s` : `${Math.round(rTtft)} ms`);
+  const rTpsText = rTps === null ? '—' : `${rTps.toFixed(1)} tps`;
+  const perfHtml = `<div class="adm-model-perf" aria-label="近 5 分钟模型性能">
+      <div class="adm-model-perf-head">
+        <span class="adm-model-perf-k">${icon('activity', 13)}<span>近 5 分钟性能</span></span>
+        <span class="adm-model-perf-calls">${rCalls ? `${esc(formatNumber(rCalls))} 次成功调用` : '暂无成功调用'}</span>
+      </div>
+      <div class="adm-model-perf-row">
+        <div class="adm-model-perf-cell" title="平均首字 TTFT：仅统计近 5 分钟内的流式成功调用（${rTtftN} 条样本）；非流式没有独立首字时间，不计入">
+          <span class="adm-model-perf-name">平均首字 TTFT</span>
+          <b class="adm-model-perf-val">${esc(rTtftText)}</b>
+          <span class="adm-model-perf-sub">${rTtftN ? `流式样本 ${esc(formatNumber(rTtftN))} 条` : '暂无可统计样本'}</span>
+        </div>
+        <div class="adm-model-perf-cell" title="输出吞吐 TPS：输出 Tokens ÷ 生成耗时；流式扣除首字耗时，非流式按总耗时；${rTpsN} 条有效样本">
+          <span class="adm-model-perf-name">吞吐 TPS</span>
+          <b class="adm-model-perf-val">${esc(rTpsText)}</b>
+          <span class="adm-model-perf-sub">${rTpsN ? `有效样本 ${esc(formatNumber(rTpsN))} 条` : '暂无可统计样本'}</span>
+        </div>
+      </div>
+    </div>`;
   return `<article class="adm-model-card${enabled ? '' : ' is-off'}${bindings.length === 0 ? ' is-unbound' : ''}" data-model-id="${id}" aria-label="模型 ${esc(name)}">
     <div class="adm-model-top">
       <span class="adm-mod-tile is-blue" aria-hidden="true">${icon('layers', 18)}</span>
@@ -287,10 +316,11 @@ function modelCardHtml(model) {
         <span class="adm-model-fact-k">${icon('route', 13)}<span>渠道映射</span></span>
         <span class="adm-model-binding-count">${bindings.length ? `${esc(formatNumber(bindings.length))} 个渠道` : '未绑定'}</span>
       </div>
-      ${bindings.length
+    ${bindings.length
         ? `<div class="adm-tags adm-model-binding-tags">${bindings.map(bindingHtml).join('')}</div>`
         : `<div class="adm-model-unbound">${icon('alert', 14)}<span>未绑定渠道，暂不可调用</span></div>`}
     </div>
+    ${perfHtml}
     ${lockNote}
     <div class="adm-model-foot">
       <span class="adm-model-calls">${hasUsage ? `${icon('activity', 13)}<span>调用 ${esc(formatNumber(logCount || 1))} 次</span>` : `${icon('activity', 13)}<span>暂无调用</span>`}</span>
