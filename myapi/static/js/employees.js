@@ -1,6 +1,6 @@
 /* ==========================================================================
  * MyAPI Admin · employees.js
- * 员工与额度：列表 / 筛选 / 新增（可选首个 API Key）/ 编辑 / 重置密码 /
+ * 成员管理：列表 / 筛选 / 新增（可选首个 API Key）/ 编辑 / 重置密码 /
  * 重置今日额度 / 启用停用 / 删除 / 用量抽屉
  * Pure ES module — imports shared runtime helpers from ./core.js.
  * ========================================================================== */
@@ -87,7 +87,7 @@ function emptyStateHtml({ iconName = 'users', title, desc, action = '' }) {
 function errorStateHtml(message) {
   return `<div class="state is-error adm-empty" role="alert">
     <span class="state-icon">${icon('alert', 22)}</span>
-    <div class="state-title">员工列表加载失败</div>
+    <div class="state-title">成员列表加载失败</div>
     <p class="state-desc">${esc(message || '请检查网络连接后重试')}</p>
     <div class="state-actions"><button type="button" class="btn btn-primary btn-sm" data-action="retry">${icon('refresh', 15)}重新加载</button></div>
   </div>`;
@@ -344,19 +344,19 @@ function shellHtml() {
   return `<div class="adm-page adm-employees">
     <header class="adm-head">
       <div class="adm-head-main">
-        <h1 class="adm-title">员工与额度</h1>
-        <p class="adm-sub">管理员工账号、每日预算与访问权限</p>
+        <h1 class="adm-title">成员管理</h1>
+        <p class="adm-sub">管理成员账号、每日预算与访问权限</p>
       </div>
       <div class="adm-actions">
-        <button type="button" class="icon-btn bare adm-refresh" data-action="refresh" aria-label="刷新员工列表" title="刷新列表">${icon('refresh', 18)}</button>
-        <button type="button" class="btn btn-primary" data-action="add-employee">${icon('plus', 16)}<span>新增员工</span></button>
+        <button type="button" class="icon-btn bare adm-refresh" data-action="refresh" aria-label="刷新成员列表" title="刷新列表">${icon('refresh', 18)}</button>
+        <button type="button" class="btn btn-primary" data-action="add-employee">${icon('plus', 16)}<span>新增成员</span></button>
       </div>
     </header>
-    <section class="adm-stats" id="adm-emp-stats" aria-label="员工概览"></section>
-    <section class="adm-toolbar" aria-label="筛选员工">
+    <section class="adm-stats" id="adm-emp-stats" aria-label="成员概览"></section>
+    <section class="adm-toolbar" aria-label="筛选成员">
       <div class="search-field">
         ${icon('search', 16)}
-        <input id="adm-emp-q" class="input" type="search" placeholder="搜索姓名、用户名或邮箱…" aria-label="搜索员工" autocomplete="off" maxlength="80" spellcheck="false">
+        <input id="adm-emp-q" class="input" type="search" placeholder="搜索姓名、用户名或邮箱…" aria-label="搜索成员" autocomplete="off" maxlength="80" spellcheck="false">
         <button type="button" class="search-clear" data-action="clear-q" aria-label="清除搜索" title="清除搜索" hidden>${icon('close', 13)}</button>
       </div>
       <label class="adm-filter">
@@ -370,7 +370,7 @@ function shellHtml() {
       <span class="adm-toolbar-spacer"></span>
       <span class="adm-toolbar-meta" id="adm-emp-count" aria-live="polite"></span>
     </section>
-    <section class="adm-card adm-table-card" id="adm-emp-card" aria-label="员工列表">
+    <section class="adm-card adm-table-card" id="adm-emp-card" aria-label="成员列表">
       <div id="adm-emp-list"></div>
     </section>
   </div>`;
@@ -401,7 +401,7 @@ function renderStats() {
   const alerts = warning + over;
   box.innerHTML = `
     <div class="adm-stat">
-      <div class="adm-stat-head"><span class="adm-stat-label">员工 · 当前筛选</span><span class="adm-stat-ico is-blue">${icon('users', 16)}</span></div>
+      <div class="adm-stat-head"><span class="adm-stat-label">成员 · 当前筛选</span><span class="adm-stat-ico is-blue">${icon('users', 16)}</span></div>
       <div class="adm-stat-val">${esc(formatNumber(items.length))}<span class="adm-stat-unit">人</span></div>
       <div class="adm-stat-sub"><span class="adm-dot-text is-success">${active} 人启用</span>${items.length - active > 0 ? ` · ${items.length - active} 人停用` : ''}</div>
     </div>
@@ -456,7 +456,7 @@ function tokenCell(item) {
 
 function rowHtml(item) {
   const id = Number(item.id);
-  const name = item.display_name || item.username || '未命名员工';
+  const name = item.display_name || item.username || '未命名成员';
   const active = Number(item.status) === 1;
   const isSelf = ctxRef && ctxRef.user && Number(ctxRef.user.id) === id;
   const isAdmin = Number(item.role) >= 100;
@@ -508,11 +508,11 @@ function renderList() {
     const filtered = !!(state.filters.q || state.filters.status !== 'all');
     box.innerHTML = `${strip}${emptyStateHtml({
       iconName: 'users',
-      title: filtered ? '没有符合条件的员工' : '还没有员工',
-      desc: filtered ? '请调整搜索关键词或状态筛选' : '新增员工后可设置每日预算，并同时创建首个 API Key',
+      title: filtered ? '没有符合条件的成员' : '还没有成员',
+      desc: filtered ? '请调整搜索关键词或状态筛选' : '新增成员后可设置每日预算，并同时创建首个 API Key',
       action: filtered
         ? `<button type="button" class="btn btn-outline btn-sm" data-action="reset-filters">${icon('rotate', 15)}清空筛选</button>`
-        : `<button type="button" class="btn btn-primary btn-sm" data-action="add-employee">${icon('plus', 15)}新增员工</button>`,
+        : `<button type="button" class="btn btn-primary btn-sm" data-action="add-employee">${icon('plus', 15)}新增成员</button>`,
     })}`;
     return;
   }
@@ -522,7 +522,7 @@ function renderList() {
       <table class="adm-table adm-emp-table">
         <thead>
           <tr>
-            <th scope="col">员工</th>
+            <th scope="col">成员</th>
             <th scope="col">状态</th>
             <th scope="col">日预算</th>
             <th scope="col">今日已用</th>
@@ -543,7 +543,7 @@ function updateChrome() {
   if (metaEl) {
     if (state.loading && !state.loaded) metaEl.textContent = '';
     else if (state.loading && state.loaded) metaEl.innerHTML = `<span class="spinner sm"></span><span>正在刷新…</span>`;
-    else if (!state.error || state.loaded) metaEl.textContent = state.total ? `共 ${formatNumber(state.total)} 位员工` : '';
+    else if (!state.error || state.loaded) metaEl.textContent = state.total ? `共 ${formatNumber(state.total)} 位成员` : '';
     else metaEl.textContent = '';
   }
   const refreshBtn = root ? root.querySelector('.adm-refresh') : null;
@@ -590,7 +590,7 @@ async function load({ silent = false } = {}) {
   } catch (err) {
     if (!alive || seq !== loadSeq) return;
     state.loading = false;
-    state.error = (err && err.message) || '加载员工列表失败，请稍后重试';
+    state.error = (err && err.message) || '加载成员列表失败，请稍后重试';
     if (!state.loaded) {
       renderStats();
       renderList();
@@ -614,9 +614,9 @@ function openUsage(emp) {
 }
 
 async function openUsageFallback(emp) {
-  const name = emp.display_name || emp.username || '员工';
+  const name = emp.display_name || emp.username || '成员';
   const handle = openModal({
-    title: '员工用量',
+    title: '成员用量',
     subtitle: `${name} · @${emp.username || ''}`,
     size: 'lg',
     content: `<div class="adm-usage-fallback" aria-busy="true">
@@ -656,7 +656,7 @@ async function openUsageFallback(emp) {
 }
 
 async function resetQuota(emp) {
-  const name = emp.display_name || emp.username || '该员工';
+  const name = emp.display_name || emp.username || '该成员';
   const ok = await confirmDialog({
     title: '重置今日额度？',
     message: `将把「${name}」当前订阅的已用额度归零，并恢复其因预算自动停用的令牌；\n\n重置后本周期将从此刻重新累计消费；已产生的用量记录与账单不会被删除`,
@@ -671,47 +671,47 @@ async function resetQuota(emp) {
 
 async function toggleEmployee(emp) {
   const id = Number(emp.id);
-  const name = emp.display_name || emp.username || '该员工';
+  const name = emp.display_name || emp.username || '该成员';
   const enabling = Number(emp.status) !== 1;
   if (enabling) {
     await api(`/api/admin/employees/${id}`, { method: 'PATCH', body: { status: 1 } });
-    toast(`已启用员工「${name}」`, 'success');
+    toast(`已启用成员「${name}」`, 'success');
   } else {
     if (ctxRef && ctxRef.user && Number(ctxRef.user.id) === id) {
       toast('不能停用当前登录账号', 'warning');
       return;
     }
     const ok = await confirmDialog({
-      title: '停用员工？',
-      message: `停用「${name}」后，该员工将无法登录，其名下令牌也无法继续调用 API；已有用量与账单会保留；\n\n可随时重新启用`,
-      confirmText: '停用员工',
+      title: '停用成员？',
+      message: `停用「${name}」后，该成员将无法登录，其名下令牌也无法继续调用 API；已有用量与账单会保留；\n\n可随时重新启用`,
+      confirmText: '停用成员',
       danger: true,
       icon: 'power',
     });
     if (!ok || !alive) return;
     await api(`/api/admin/employees/${id}`, { method: 'PATCH', body: { status: 2 } });
-    toast(`已停用员工「${name}」`, 'success');
+    toast(`已停用成员「${name}」`, 'success');
   }
   await load({ silent: true });
 }
 
 async function deleteEmployee(emp) {
   const id = Number(emp.id);
-  const name = emp.display_name || emp.username || '该员工';
+  const name = emp.display_name || emp.username || '该成员';
   if (ctxRef && ctxRef.user && Number(ctxRef.user.id) === id) {
     toast('不能删除当前登录账号', 'warning');
     return;
   }
   const ok = await confirmDialog({
-    title: '删除员工？',
-    message: `将永久删除员工「${name}」及其登录账号，其全部 API Key 会立即失效；历史用量记录仍会保留，并显示为「${name}（已删除）」；\n\n此操作无法撤销`,
-    confirmText: '删除员工',
+    title: '删除成员？',
+    message: `将永久删除成员「${name}」及其登录账号，其全部 API Key 会立即失效；历史用量记录仍会保留，并显示为「${name}（已删除）」；\n\n此操作无法撤销`,
+    confirmText: '删除成员',
     danger: true,
     icon: 'trash',
   });
   if (!ok || !alive) return;
   const resp = await api(`/api/admin/employees/${id}`, { method: 'DELETE' });
-  toast((resp && resp.message) || `已删除员工「${name}」`, 'success');
+  toast((resp && resp.message) || `已删除成员「${name}」`, 'success');
   await load({ silent: true });
 }
 
@@ -786,13 +786,13 @@ function openEmployeeForm(emp = null) {
             <span class="affix">¥</span>
             <input id="emp-budget" name="daily_budget" data-field="daily_budget" class="input" type="number" inputmode="decimal" min="0" max="1000000000" step="0.01" value="${esc(budgetValue)}" placeholder="${esc(budgetPlaceholder)}">
           </div>
-          <p class="field-hint">${isEdit ? '保存后立即更新当前预算；设为 0 时该员工的调用会被预算拦截' : '留空使用默认日预算；设为 0 时该员工的调用会被预算拦截'}</p>
+          <p class="field-hint">${isEdit ? '保存后立即更新当前预算；设为 0 时该成员的调用会被预算拦截' : '留空使用默认日预算；设为 0 时该成员的调用会被预算拦截'}</p>
           <p class="field-error" data-error-for="daily_budget" role="alert"></p>
         </div>
         <div class="field">
           <label class="field-label" for="emp-status">账号状态</label>
           <select id="emp-status" name="status" class="select">${statusOptions(emp ? emp.status : 1, isSelf)}</select>
-          <p class="field-hint">${isSelf ? '当前登录账号不能停用或删除' : '停用后员工无法登录，令牌也不能调用'}</p>
+          <p class="field-hint">${isSelf ? '当前登录账号不能停用或删除' : '停用后成员无法登录，令牌也不能调用'}</p>
         </div>
         <div class="field span-2">
           <label class="field-label" for="emp-note">备注</label>
@@ -806,7 +806,7 @@ function openEmployeeForm(emp = null) {
       <div class="adm-form-section-title">首个 API Key</div>
       <label class="check adm-check-line">
         <input type="checkbox" id="emp-create-token" name="create_token" checked>
-        <span><b class="adm-check-title">同时创建首个 API Key</b><span class="adm-check-sub">默认启用全部已上架模型，可在创建后于「令牌」页调整 IP 白名单与模型限制</span></span>
+        <span><b class="adm-check-title">同时创建首个 API Key</b><span class="adm-check-sub">默认启用全部已上架模型，可在创建后于「令牌管理」页调整 IP 白名单与模型限制</span></span>
       </label>
       <div id="emp-token-fields" class="adm-form-grid">
         <div class="field">
@@ -824,11 +824,11 @@ function openEmployeeForm(emp = null) {
     </div>`}`;
 
   mountFormModal({
-    title: isEdit ? `编辑员工 · ${emp.display_name || emp.username}` : '新增员工',
-    subtitle: isEdit ? '修改员工资料与每日预算；用户名不可修改' : '创建员工账号并设置每日预算，可同时创建首个 API Key',
+    title: isEdit ? `编辑成员 · ${emp.display_name || emp.username}` : '新增成员',
+    subtitle: isEdit ? '修改成员资料与每日预算；用户名不可修改' : '创建成员账号并设置每日预算，可同时创建首个 API Key',
     size: 'lg',
     body,
-    submitText: isEdit ? '保存修改' : '创建员工',
+    submitText: isEdit ? '保存修改' : '创建成员',
     initialFocus: isEdit ? '#emp-display-name' : '#emp-username',
     onReady: ({ form }) => {
       const createCb = form.querySelector('#emp-create-token');
@@ -895,15 +895,15 @@ function openEmployeeForm(emp = null) {
         handle.close();
         const token = resp && resp.token;
         const key = token && token.key ? String(token.key) : '';
-        toast((resp && resp.message) || '员工已创建', 'success');
+        toast((resp && resp.message) || '成员已创建', 'success');
         await load({ silent: true });
         if (key && alive) {
           openKeyModal({
-            title: '员工已创建 · 保存首个 API Key',
+            title: '成员已创建 · 保存首个 API Key',
             subtitle: `${displayName}（@${username}）· ${token.name || tokenName}`,
             key,
             tokenName: token.name || tokenName,
-            note: '完整密钥仅展示一次，请立即复制保存；之后可在「令牌」页查看并复制（会记录审计日志）',
+            note: '完整密钥仅展示一次，请立即复制保存；之后可在「令牌管理」查看并复制（会记录审计日志）',
           });
         }
       } else {
@@ -916,7 +916,7 @@ function openEmployeeForm(emp = null) {
         if (!isSelf) payload.status = status;
         const resp = await api(`/api/admin/employees/${Number(emp.id)}`, { method: 'PATCH', body: payload });
         handle.close();
-        toast((resp && resp.message) || '员工信息已更新', 'success');
+        toast((resp && resp.message) || '成员信息已更新', 'success');
         await load({ silent: true });
       }
     },
@@ -927,10 +927,10 @@ function openEmployeeForm(emp = null) {
  * Reset password modal
  * ------------------------------------------------------------------------ */
 function openResetPassword(emp) {
-  const name = emp.display_name || emp.username || '该员工';
+  const name = emp.display_name || emp.username || '该成员';
   const body = `
     <div class="adm-form-error" role="alert" hidden></div>
-    <div class="adm-notice is-info">${icon('info', 16)}<div>将重置 <b>${esc(name)}</b>（@${esc(emp.username || '')}）的登录密码；重置后该员工需使用新密码登录；其 API Key、用量与预算不受影响</div></div>
+    <div class="adm-notice is-info">${icon('info', 16)}<div>将重置 <b>${esc(name)}</b>（@${esc(emp.username || '')}）的登录密码；重置后该成员需使用新密码登录；其 API Key、用量与预算不受影响</div></div>
     <div class="adm-form-grid">
       <div class="field">
         <label class="field-label" for="emp-new-password">新密码 <span class="req">*</span></label>
@@ -1040,13 +1040,13 @@ function onRootClick(event) {
     const deleteHint = isSelf ? '当前登录账号不能删除' : '';
     const items = [
       { action: 'usage', icon: 'activity', label: '查看用量' },
-      { action: 'edit', icon: 'edit', label: '编辑员工' },
+      { action: 'edit', icon: 'edit', label: '编辑成员' },
       { divider: true },
       { action: 'reset-password', icon: 'lock', label: '重置密码' },
       { action: 'reset-quota', icon: 'rotate', label: '重置今日额度' },
-      { action: 'toggle', icon: 'power', label: active ? '停用员工' : '启用员工', danger: active, disabled: active && isSelf, disabledHint: '当前登录账号不能停用' },
+      { action: 'toggle', icon: 'power', label: active ? '停用成员' : '启用成员', danger: active, disabled: active && isSelf, disabledHint: '当前登录账号不能停用' },
       { divider: true },
-      { action: 'delete', icon: 'trash', label: '删除员工', danger: true, locked: !canDelete, disabledHint: deleteHint },
+      { action: 'delete', icon: 'trash', label: '删除成员', danger: true, locked: !canDelete, disabledHint: deleteHint },
     ];
     openRowMenu(actionEl, items, (picked) => { runRowAction(picked, item); });
     return;

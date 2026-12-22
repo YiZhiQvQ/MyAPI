@@ -50,7 +50,7 @@ BUILTIN_MODS: List[Dict[str, Any]] = [
         "builtin_key": "subscription_reset",
         "description": (
             "按 daily/weekly/monthly 周期把到期订阅的用量归零（last_reset_at=周期开始，"
-            "next_reset_at=下一周期开始），并按员工每日预算恢复被自动停用的令牌"
+            "next_reset_at=下一周期开始），并按成员每日预算恢复被自动停用的令牌"
             "（预算内恢复、预算用尽保持；管理员/无有效日预算的遗留令牌恢复；次日生效；"
             "管理员重置额度后从重置时刻重新累计）"
         ),
@@ -60,11 +60,11 @@ BUILTIN_MODS: List[Dict[str, Any]] = [
         "config": {},
     },
     {
-        "name": "每日预算封顶（按员工预算）",
+        "name": "每日预算封顶（按成员预算）",
         "builtin_key": "daily_cap",
         "description": (
-            "按员工当前 active 日订阅预算执行：对每个启用令牌统计所属员工有效当日消费"
-            "（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该员工每日预算即停用"
+            "按成员当前 active 日订阅预算执行：对每个启用令牌统计所属成员有效当日消费"
+            "（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该成员每日预算即停用"
             "其全部启用令牌并标记 auto_disabled=1；管理员、无订阅、零预算及非日周期订阅跳过；"
             "次日由订阅重置规则恢复"
         ),
@@ -551,7 +551,7 @@ def _reached_budget_text(disabled: List[Dict[str, Any]], qpu: int) -> str:
         )
     text = "、".join(labels)
     if len(order) > 3:
-        text += " 等 %d 名员工" % len(order)
+        text += " 等 %d 名成员" % len(order)
     return text
 
 
@@ -566,7 +566,7 @@ def run_daily_cap(
     ``quota_reset_period='day'`` and ``amount_total>0``; administrators, missing
     subscriptions, non-positive budgets and non-daily periods are skipped.  The
     mod config is intentionally ignored: legacy ``threshold_quota`` no longer
-    has any effect (fixed global thresholds would miss user1's ¥10 budget and
+    has any effect (fixed global thresholds would miss JX1's ¥10 budget and
     wrongly disable employees whose budget is above ¥50).
     """
     now = int(now)
@@ -625,14 +625,14 @@ def run_daily_cap(
 
     employees_checked = len(evaluated_employees)
     if disabled:
-        summary = "今日消费达到员工每日预算，自动停用 %d 个令牌（%s；检查 %d 个启用令牌，%d 名员工）" % (
+        summary = "今日消费达到成员每日预算，自动停用 %d 个令牌（%s；检查 %d 个启用令牌，%d 名成员）" % (
             len(disabled),
             _reached_budget_text(disabled, qpu),
             checked,
             employees_checked,
         )
     else:
-        summary = "今日无令牌达到所属员工的每日预算（检查 %d 个启用令牌，%d 名员工）" % (
+        summary = "今日无令牌达到所属成员的每日预算（检查 %d 个启用令牌，%d 名成员）" % (
             checked,
             employees_checked,
         )
@@ -988,15 +988,15 @@ def validate_builtin_config(builtin_key: str, config: Any) -> Dict[str, Any]:
         out = dict(config)
         if "threshold_quota" in out:
             raise ValueError(
-                "每日预算封顶已改为按员工每日预算执行，旧 threshold_quota 不再生效；"
-                "每日预算请到「员工与额度」中逐人修改（来源：active 日订阅的 amount_total > 0），"
+                "每日预算封顶已改为按成员每日预算执行，旧 threshold_quota 不再生效；"
+                "每日预算请到「成员管理」中逐人修改（来源：active 日订阅的 amount_total > 0），"
                 "config 可留空 {} 或保持 {\"mode\": \"employee_daily_budget\"}"
             )
         unknown = sorted(k for k in out if k != "mode")
         if unknown:
             raise ValueError(
                 "每日预算封顶规则无需配置，不支持字段: %s；仅可选 mode=\"employee_daily_budget\"，"
-                "每日预算请在「员工与额度」中逐人设置" % ", ".join(str(k) for k in unknown)
+                "每日预算请在「成员管理」中逐人设置" % ", ".join(str(k) for k in unknown)
             )
         mode = out.get("mode", DAILY_CAP_MODE)
         if mode != DAILY_CAP_MODE:

@@ -26,9 +26,9 @@ def _mod_help() -> Dict[str, Any]:
         {"key": "all / any / not", "label": "组合条件：全部满足 / 任一满足 / 取反",
          "example": '{"all":[{"model":"my-model"},{"hour_range":[9,12]}]}'},
         {"key": "model", "label": "模型等于指定值", "example": '{"model":"my-model"}'},
-        {"key": "model_startsWith", "label": "模型以指定前缀开头", "example": '{"model_startsWith":"my-"}'},
-        {"key": "user / user_in", "label": "按员工用户名匹配", "example": '{"user_in":["user04","user05"]}'},
-        {"key": "token_name", "label": "按 API Key 名称匹配", "example": '{"token_name":"user04"}'},
+        {"key": "model_startsWith", "label": "模型以指定前缀开头", "example": '{"model_startsWith":"JX-"}'},
+        {"key": "user / user_in", "label": "按成员用户名匹配", "example": '{"user_in":["JX04","JX05"]}'},
+        {"key": "token_name", "label": "按 API Key 名称匹配", "example": '{"token_name":"JX04"}'},
         {"key": "hour_in / hour_range", "label": "按本地小时匹配；range 为左闭右开", "example": '{"hour_range":[9,12]}'},
         {"key": "weekday_range", "label": "按星期匹配（周一=1，周日=7）", "example": '{"weekday_range":[1,5]}'},
         {"key": "token_used_today_gte", "label": "当日已用额度 ≥ 阈值（quota）", "example": '{"token_used_today_gte":50000000}'},
@@ -56,8 +56,8 @@ def _mod_help() -> Dict[str, Any]:
         "//          api.getChannel(id)、api.setChannelPriority(id, priority)、\n"
         "//          api.getToken(id)、api.setTokenStatus(id, status)、api.getUser(id)\n"
         "function onRequest(ctx) {\n"
-        "  // 示例：对 test-user 员工在 22:00–07:00 拒绝请求\n"
-        "  // if (ctx.user.username === 'test-user' && (ctx.hour >= 22 || ctx.hour < 7)) {\n"
+        "  // 示例：对 JX-test 成员在 22:00–07:00 拒绝请求\n"
+        "  // if (ctx.user.username === 'JX-test' && (ctx.hour >= 22 || ctx.hour < 7)) {\n"
         "  //   ctx.reject = { status: 403, message: '当前时段不可用' };\n"
         "  // }\n"
         "  api.log('checked ' + ctx.user.username);\n"

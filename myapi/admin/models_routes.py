@@ -156,7 +156,8 @@ def _item(
         # Fields stay for API compatibility; only the UI's generic guard uses them.
         "can_delete": True,
         "delete_block_reason": None,
-        # Recent performance: average over the latest 10 calls (TTFT / output TPS).
+        # Recent performance: same-cohort average over the latest 20 successful
+        # streaming calls (TTFT / output TPS); non-stream TPS fallback only.
         "recent_perf": recent if recent is not None else analytics.empty_model_perf(),
     }
 

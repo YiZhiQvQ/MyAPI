@@ -25,11 +25,11 @@ import { BRAND } from './brand.js';
  * ------------------------------------------------------------------------ */
 const ROUTES = [
   { key: 'overview', label: '用量总览', icon: 'overview', group: 'monitor', file: './dashboard.js', admin: false },
-  { key: 'employees', label: '员工与额度', icon: 'users', group: 'monitor', file: './employees.js', admin: true },
+  { key: 'employees', label: '成员管理', icon: 'users', group: 'monitor', file: './employees.js', admin: true },
   { key: 'logs', label: '用量明细', icon: 'list', group: 'monitor', file: './logs.js', admin: true },
-  { key: 'tokens', label: '令牌', icon: 'key', group: 'config', file: './tokens.js', admin: true },
+  { key: 'tokens', label: '令牌管理', icon: 'key', group: 'config', file: './tokens.js', admin: true },
   { key: 'models', label: '模型管理', icon: 'layers', group: 'config', file: './models.js', admin: true },
-  { key: 'channels', label: '渠道', icon: 'route', group: 'config', file: './channels.js', admin: true },
+  { key: 'channels', label: '渠道管理', icon: 'route', group: 'config', file: './channels.js', admin: true },
   { key: 'mods', label: '规则中心', icon: 'shield', group: 'config', file: './mods.js', admin: true },
   { key: 'settings', label: '系统设置', icon: 'settings', group: 'config', file: './settings.js', admin: true },
   { key: 'upgrade', label: '系统升级', icon: 'refresh', group: 'config', file: './upgrade.js', admin: true },
@@ -426,7 +426,7 @@ async function openEmployeeUsage(id) {
     const mod = await import(versionedAsset('./dashboard.js'));
     if (typeof mod.openEmployeeDrawer === 'function') mod.openEmployeeDrawer(Number(id));
   } catch (error) {
-    toast('无法打开员工用量详情，请稍后重试', 'error');
+    toast('无法打开成员用量详情，请稍后重试', 'error');
   }
 }
 

@@ -106,7 +106,7 @@ def _like_pattern(text: str) -> str:
 
 
 def _display_name(user: Dict[str, Any]) -> str:
-    return str(user.get("display_name") or "").strip() or str(user.get("username") or "未知员工")
+    return str(user.get("display_name") or "").strip() or str(user.get("username") or "未知成员")
 
 
 def _uid_list_placeholders(ids: Sequence[int]) -> str:
@@ -209,7 +209,7 @@ def _deleted_model_names(db: Database) -> Set[str]:
 def _ghost_user(entity_id: int, tomb: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Read-only pseudo user row for a deleted employee (never persisted)."""
     tomb = tomb or {}
-    raw = str(tomb.get("name") or "").strip() or ("员工 #%d" % int(entity_id))
+    raw = str(tomb.get("name") or "").strip() or ("成员 #%d" % int(entity_id))
     return {
         "id": int(entity_id),
         "username": str(tomb.get("extra") or ""),
@@ -574,20 +574,73 @@ def log_model_counts(db: Database) -> Dict[str, int]:
     return counts
 
 
-MODEL_PERF_SAMPLE_LIMIT = 10
+MODEL_PERF_SAMPLE_LIMIT = 20
+# When the newest non-stream success is more than this much newer than the
+# newest streaming success, the model has effectively moved to non-stream
+# traffic; prefer the non-stream fallback over stale streaming metrics.
+MODEL_PERF_STREAM_STALE_GAP_SECONDS = 24 * 3600
 
 
 def empty_model_perf(limit: int = MODEL_PERF_SAMPLE_LIMIT) -> Dict[str, Any]:
     """Zero-sample shape of ``recent_model_perf`` for one model."""
     return {
-        "sample_limit": int(limit),
+        "sample_limit": max(1, int(limit)),
+        "mode": None,
         "calls": 0,
-        "ok_calls": 0,
         "avg_ttft_ms": None,
         "ttft_samples": 0,
         "tps": None,
         "tps_samples": 0,
         "output_tokens": 0,
+        "latest_at": None,
+    }
+
+
+def _model_perf_cohort(rows: Sequence[Dict[str, Any]], mode: str, limit: int) -> Dict[str, Any]:
+    """Aggregate one cohort of already newest-first successful calls.
+
+    ``stream``: TTFT uses rows with ``first_token_ms>0``; TPS uses rows with
+    output>0, ``first_token_ms>0`` and ``use_time*1000 > first_token_ms``
+    (decode phase = ``use_time - first_token_ms/1000``).
+
+    ``nonstream``: no TTFT; TPS uses rows with output>0 and ``use_time>0`` over
+    the full duration.  ``output_tokens`` is the token total of the rows that
+    actually feed TPS (not all rows).
+    """
+    ttft_sum = 0
+    ttft_n = 0
+    tps_tokens = 0
+    tps_seconds = 0.0
+    tps_n = 0
+    for r in rows:
+        ft_raw = r.get("first_token_ms")
+        ft = int(ft_raw) if ft_raw is not None else 0
+        use = float(r.get("use_time") or 0.0)
+        out = int(r.get("completion_tokens") or 0)
+        if mode == "stream":
+            if ft > 0:
+                ttft_sum += ft
+                ttft_n += 1
+            if out > 0 and ft > 0 and use * 1000.0 > ft:
+                tps_tokens += out
+                tps_seconds += use - ft / 1000.0
+                tps_n += 1
+        else:
+            if out > 0 and use > 0:
+                tps_tokens += out
+                tps_seconds += use
+                tps_n += 1
+    latest_raw = rows[0].get("created_at") if rows else None
+    return {
+        "sample_limit": limit,
+        "mode": mode if rows else None,
+        "calls": len(rows),
+        "avg_ttft_ms": int(round(ttft_sum / ttft_n)) if ttft_n else None,
+        "ttft_samples": ttft_n,
+        "tps": round(tps_tokens / tps_seconds, 1) if tps_seconds > 0 else None,
+        "tps_samples": tps_n,
+        "output_tokens": tps_tokens,
+        "latest_at": int(latest_raw) if latest_raw is not None else None,
     }
 
 
@@ -596,25 +649,32 @@ def recent_model_perf(
     model_names: Optional[Sequence[str]] = None,
     limit: int = MODEL_PERF_SAMPLE_LIMIT,
 ) -> Dict[str, Dict[str, Any]]:
-    """Per-model "recent performance": average over the latest ``limit`` calls.
+    """Recent performance for the model cards ("近期性能").
 
-    Used by the model-management page (近期性能).  For each model the most
-    recent ``limit`` (default 10) log rows are taken by ``created_at DESC,
-    id DESC`` regardless of status; only the successful ones (``status=1``)
-    contribute to TTFT / TPS, while ``calls`` counts all rows taken and
-    ``ok_calls`` the successful ones.
+    Sampling (v1.4.4): the latest ``limit`` (20) successful **streaming calls**
+    form one cohort; TTFT and TPS are both computed from it, so the two numbers
+    always describe the same requests.  Failed calls never enter any cohort.
 
-    - ``avg_ttft_ms`` / ``ttft_samples``: mean ``first_token_ms`` over
-      successful **streaming** calls with a positive first-token time.
-      Non-stream rows store the whole elapsed time in ``first_token_ms``
-      (there is no independent first-token moment), so they are excluded.
-    - ``tps`` / ``tps_samples`` / ``output_tokens``: output tokens divided by
-      generation seconds, summed first then divided (weighted average):
-      streaming uses ``use_time - first_token_ms/1000`` (decode phase only);
-      non-stream has no TTFT boundary and uses the full ``use_time``.  Rows
-      with no output tokens or a non-positive generation time are skipped.
-    - One indexed query per model (``model_name = ? ORDER BY created_at DESC
-      LIMIT ?`` on ``idx_logs_model_created``) keeps this cheap on big tables.
+    * Streaming calls only: they have a real first-token boundary and a
+      well-defined decode phase (``use_time - first_token_ms/1000``).
+      Non-stream rows have no independent TTFT and their total duration
+      includes prefill/upload, so they are never mixed into the stream cohort.
+    * Non-stream fallback (``mode="nonstream"``): latest 20 successful
+      non-stream calls; TTFT is null and TPS uses the full ``use_time``.  It is
+      used when the model has no usable recent stream cohort:
+        (a) no successful streaming call at all;
+        (b) the stream cohort has no usable TTFT *or* no usable TPS sample,
+            while the non-stream cohort has a usable TPS sample;
+        (c) the newest non-stream call is more than 24 hours newer than the
+            newest streaming call (the model has moved to non-stream traffic)
+            and the non-stream TPS is usable.
+    * Otherwise the stream cohort wins (even with few samples, as long as its
+      TTFT+TPS are usable or no usable non-stream fallback exists).  Models
+      with no usable sample at all get :func:`empty_model_perf`.
+
+    Returns per model ``{sample_limit, mode: "stream"|"nonstream"|null, calls,
+    avg_ttft_ms, ttft_samples, tps, tps_samples, output_tokens, latest_at}``;
+    ``latest_at`` is the newest sample's ``created_at`` (for freshness display).
     """
     sample_limit = max(1, int(limit))
     if model_names is None:
@@ -625,49 +685,43 @@ def recent_model_perf(
     for name in names:
         if name in result:
             continue
-        rows = db.query(
-            "SELECT status, stream, first_token_ms, use_time, completion_tokens "
-            "FROM logs WHERE model_name=? ORDER BY created_at DESC, id DESC LIMIT ?",
+        stream_rows = db.query(
+            "SELECT created_at, first_token_ms, use_time, completion_tokens "
+            "FROM logs WHERE model_name=? AND status=1 AND stream=1 "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
             (name, sample_limit),
         )
-        a = {
-            "calls": 0, "ok": 0, "ttft_n": 0, "ttft_sum": 0,
-            "tps_tokens": 0, "tps_seconds": 0.0, "tps_n": 0,
-        }
-        for r in rows:
-            a["calls"] += 1
-            if int(r.get("status") or 0) != 1:
-                continue
-            a["ok"] += 1
-            stream = int(r.get("stream") or 0) == 1
-            ft_raw = r.get("first_token_ms")
-            ft = int(ft_raw) if ft_raw is not None else 0
-            use = float(r.get("use_time") or 0.0)
-            out = int(r.get("completion_tokens") or 0)
-            if stream and ft > 0:
-                a["ttft_n"] += 1
-                a["ttft_sum"] += ft
-            gen_seconds = 0.0
-            if out > 0:
-                if stream:
-                    if ft > 0 and use * 1000.0 > ft:
-                        gen_seconds = use - ft / 1000.0
-                elif use > 0:
-                    gen_seconds = use
-            if gen_seconds > 0:
-                a["tps_tokens"] += out
-                a["tps_seconds"] += gen_seconds
-                a["tps_n"] += 1
-        result[name] = {
-            "sample_limit": sample_limit,
-            "calls": a["calls"],
-            "ok_calls": a["ok"],
-            "avg_ttft_ms": int(round(a["ttft_sum"] / a["ttft_n"])) if a["ttft_n"] else None,
-            "ttft_samples": a["ttft_n"],
-            "tps": round(a["tps_tokens"] / a["tps_seconds"], 1) if a["tps_seconds"] > 0 else None,
-            "tps_samples": a["tps_n"],
-            "output_tokens": a["tps_tokens"],
-        }
+        nonstream_rows = db.query(
+            "SELECT created_at, first_token_ms, use_time, completion_tokens "
+            "FROM logs WHERE model_name=? AND status=1 AND stream=0 "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (name, sample_limit),
+        )
+        stream_perf = _model_perf_cohort(stream_rows, "stream", sample_limit)
+        nonstream_perf = _model_perf_cohort(nonstream_rows, "nonstream", sample_limit)
+        stream_usable = (
+            bool(stream_rows)
+            and stream_perf["ttft_samples"] > 0
+            and stream_perf["tps_samples"] > 0
+        )
+        nonstream_usable = bool(nonstream_rows) and nonstream_perf["tps_samples"] > 0
+        choose_nonstream = False
+        if nonstream_usable:
+            if not stream_rows or not stream_usable:
+                choose_nonstream = True
+            elif (
+                stream_perf["latest_at"] is not None
+                and nonstream_perf["latest_at"] is not None
+                and nonstream_perf["latest_at"] - stream_perf["latest_at"]
+                > MODEL_PERF_STREAM_STALE_GAP_SECONDS
+            ):
+                choose_nonstream = True
+        if choose_nonstream:
+            result[name] = nonstream_perf
+        elif stream_rows:
+            result[name] = stream_perf
+        else:
+            result[name] = empty_model_perf(sample_limit)
     return result
 
 
@@ -1204,7 +1258,7 @@ def _build_trend_dimension(
             if user is not None:
                 label = _display_name(user)
             else:
-                label = "员工 #%d%s" % (uid, tombstones.DELETED_MARK)
+                label = "成员 #%d%s" % (uid, tombstones.DELETED_MARK)
             return str(uid), label
         if dimension == "channel":
             cid = int(row["cid"] or 0)
@@ -1377,7 +1431,7 @@ def _filters_meta(
                 "user_id": owner,
                 "name": raw_name + tombstones.DELETED_MARK,
                 "masked_key": tomb.get("extra") or "",
-                "employee_name": _display_name(emp) if emp else ("员工 #%d%s" % (owner, tombstones.DELETED_MARK)),
+                "employee_name": _display_name(emp) if emp else ("成员 #%d%s" % (owner, tombstones.DELETED_MARK)),
                 "employee_username": (emp or {}).get("username") or "",
                 "deleted": True,
             })
@@ -1425,7 +1479,7 @@ def get_employee_usage(
     # their usage is read-only and marked as deleted.
     user = _user_for_analytics(db, int(employee_id))
     if user is None:
-        raise NotFoundError("员工不存在")
+        raise NotFoundError("成员不存在")
     rng = resolve_range(db, params, now=now, default_days=30, max_days=MAX_DASHBOARD_DAYS)
     tz_offset = rng["tz_offset"]
     qpu = get_quota_per_unit(db)
@@ -1873,23 +1927,23 @@ def _log_labels(row: Dict[str, Any]) -> Dict[str, Any]:
 
     Live rows use the joined names.  A hard-deleted entity gives NULL joins;
     the tombstone snapshot then supplies the original name and the label gets
-    a “（已删除）” suffix (unknown history falls back to "员工 #12（已删除）").
+    a “（已删除）” suffix (unknown history falls back to "成员 #12（已删除）").
     """
     uid = row.get("user_id")
     tid = row.get("token_id")
     cid = row.get("channel_id")
 
     if row.get("employee_username") is not None:
-        employee_name = str(row.get("employee_name") or row.get("employee_username") or "未知员工")
+        employee_name = str(row.get("employee_name") or row.get("employee_username") or "未知成员")
         employee_username = str(row.get("employee_username") or "")
         employee_deleted = False
     elif uid is not None:
-        base = str(row.get("deleted_employee_name") or "").strip() or ("员工 #%s" % uid)
+        base = str(row.get("deleted_employee_name") or "").strip() or ("成员 #%s" % uid)
         employee_name = base + tombstones.DELETED_MARK
         employee_username = str(row.get("deleted_employee_username") or "")
         employee_deleted = True
     else:
-        employee_name, employee_username, employee_deleted = "未知员工", "", False
+        employee_name, employee_username, employee_deleted = "未知成员", "", False
 
     if tid is None:
         token_name, token_masked_key, token_deleted = "", "", False
@@ -2041,7 +2095,7 @@ def _logs_filter_meta(db: Database) -> Dict[str, Any]:
         emp = all_users.get(owner) or (
             _ghost_user(owner, employee_tomb[owner]) if owner in employee_tomb else None
         )
-        emp_name = _display_name(emp) if emp is not None else ("员工 #%d%s" % (owner, tombstones.DELETED_MARK))
+        emp_name = _display_name(emp) if emp is not None else ("成员 #%d%s" % (owner, tombstones.DELETED_MARK))
         raw_name = str(tomb.get("name") or "").strip() or ("API Key #%d" % tid)
         label = "%s · %s%s" % (emp_name, raw_name, tombstones.DELETED_MARK)
         masked = str(tomb.get("extra") or "")
@@ -2184,7 +2238,7 @@ def export_dashboard_csv(
 
     sorted_users = sorted(scope, key=lambda u: (_display_name(u), int(u["id"])))
     header = [
-        "日期", "员工", "用户名", "消费(CNY)", "调用次数", "成功次数",
+        "日期", "成员", "用户名", "消费(CNY)", "调用次数", "成功次数",
         "输入Tokens", "输出Tokens", "缓存命中Tokens", "Tokens合计",
     ]
     rows: List[List[Any]] = []
@@ -2224,7 +2278,7 @@ def export_logs_csv(
         list(args) + [MAX_EXPORT_ROWS],
     )
     header = [
-        "时间", "员工", "用户名", "API Key", "模型", "上游模型", "渠道", "状态",
+        "时间", "成员", "用户名", "API Key", "模型", "上游模型", "渠道", "状态",
         "输入Tokens", "输出Tokens", "缓存命中Tokens", "消费(CNY)", "耗时(秒)",
         "首字(ms)", "计费时段", "错误信息", "请求ID",
     ]

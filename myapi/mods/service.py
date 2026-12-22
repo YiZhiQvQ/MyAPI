@@ -67,11 +67,11 @@ CONDITION_HELP: List[Dict[str, Any]] = [
     {
         "key": "modelStartsWith",
         "label": "模型以指定前缀开头（兼容别名 model_startsWith）",
-        "example": '{"modelStartsWith":"my-"}',
+        "example": '{"modelStartsWith":"JX-"}',
     },
-    {"key": "user", "label": "员工用户名等于指定值", "example": '{"user":"user4"}'},
-    {"key": "user_in", "label": "员工用户名在列表中", "example": '{"user_in":["user4","user5"]}'},
-    {"key": "token_name", "label": "按 API Key 名称匹配", "example": '{"token_name":"user12"}'},
+    {"key": "user", "label": "成员用户名等于指定值", "example": '{"user":"JX4"}'},
+    {"key": "user_in", "label": "成员用户名在列表中", "example": '{"user_in":["JX4","JX5"]}'},
+    {"key": "token_name", "label": "按 API Key 名称匹配", "example": '{"token_name":"JX12"}'},
     {"key": "hour_in", "label": "本地小时在列表中（0–23）", "example": '{"hour_in":[9,10,11]}'},
     {
         "key": "hour_range",
@@ -182,8 +182,8 @@ JS_TEMPLATE = """// 可用钩子（可只实现其中一部分）：
 //       setOption/setChannelPriority/setTokenStatus/addAudit 在钩子成功返回后按顺序落库。
 function onRequest(ctx) {
   api.log('model=' + ctx.request.model + ' user=' + ctx.user.username + ' hour=' + ctx.hour);
-  // 示例：对 test-user 员工在 22:00–07:00 拒绝请求
-  // if (ctx.user.username === 'test-user' && (ctx.hour >= 22 || ctx.hour < 7)) {
+  // 示例：对 JX-test 成员在 22:00–07:00 拒绝请求
+  // if (ctx.user.username === 'JX-test' && (ctx.hour >= 22 || ctx.hour < 7)) {
   //   ctx.reject = { status: 403, message: '当前时段不可用', code: 'time_blocked' };
   // }
   // ctx.body.temperature = 0.2;
@@ -750,6 +750,10 @@ get_mod_runs = list_mod_runs
 # Builtin seeding
 # ---------------------------------------------------------------------------
 
+# Pre-v1.4.4 staff wording (escaped so the retired term isn't embedded in code
+# listings); only used to refresh generated last_message text on upgrade.
+_LEGACY_STAFF_TERM = "\u5458\u5de5"
+
 def ensure_builtin_mods(db: Database) -> None:
     """Seed the 3 builtin rules idempotently.
 
@@ -774,11 +778,23 @@ def ensure_builtin_mods(db: Database) -> None:
                 ).fetchone()
                 if existing_key is not None:
                     row = conn.execute(
-                        "SELECT id, name, description, config_json FROM mods WHERE id=?",
+                        "SELECT id, name, description, config_json, last_message FROM mods WHERE id=?",
                         (existing_key["id"],),
                     ).fetchone()
                     if row is None:
                         continue
+                    # v1.4.4 terminology rename: the last-run summary shown on
+                    # the rule card is generated text, not user content — move
+                    # legacy staff wording (escaped below so the old term is not
+                    # carried around in listings) to "成员" so an idle/disabled
+                    # rule does not keep showing it until it runs again.
+                    # Historical mod_runs.summary rows are left untouched.
+                    old_last_message = str(row["last_message"] or "")
+                    new_last_message = (
+                        old_last_message.replace(_LEGACY_STAFF_TERM, "成员")
+                        if _LEGACY_STAFF_TERM in old_last_message
+                        else None
+                    )
                     if key == "daily_cap":
                         # Legacy row = old name / old description / old config
                         # ({"threshold_quota": 50000000}) or anything that is not
@@ -801,6 +817,11 @@ def ensure_builtin_mods(db: Database) -> None:
                                 ),
                             )
                             migrated += 1
+                        if new_last_message is not None:
+                            conn.execute(
+                                "UPDATE mods SET last_message=?, updated_at=? WHERE id=?",
+                                (new_last_message, now, int(row["id"])),
+                            )
                         continue
                     # Descriptions are system-owned for builtin rules (the admin
                     # API only allows enabled/config/schedule edits), so keep
@@ -809,6 +830,11 @@ def ensure_builtin_mods(db: Database) -> None:
                         conn.execute(
                             "UPDATE mods SET description=?, updated_at=? WHERE id=?",
                             (definition["description"], now, existing_key["id"]),
+                        )
+                    if new_last_message is not None:
+                        conn.execute(
+                            "UPDATE mods SET last_message=?, updated_at=? WHERE id=?",
+                            (new_last_message, now, int(row["id"])),
                         )
                     continue
                 existing_name = conn.execute(

@@ -200,7 +200,7 @@ function shellHtml() {
   return `<div class="adm-page adm-channels">
     <header class="adm-head">
       <div class="adm-head-main">
-        <h1 class="adm-title">渠道</h1>
+        <h1 class="adm-title">渠道管理</h1>
         <p class="adm-sub">配置上游渠道、模型映射与路由规则</p>
       </div>
       <div class="adm-actions">

@@ -79,9 +79,9 @@ const FALLBACK_CONDITION_HELP = [
   { key: 'always', label: '始终命中（缺省 when={} 等价于 always）', example: '{"always":true}' },
   { key: 'all / any / not', label: '组合条件：全部满足 / 任一满足 / 取反（可嵌套）', example: '{"all":[{"model":"my-model"},{"any":[{"hour_range":[9,12]},{"weekday_range":[6,7]}]}]}' },
   { key: 'model', label: '模型等于指定值', example: '{"model":"my-model"}' },
-  { key: 'modelStartsWith', label: '模型以指定前缀开头', example: '{"modelStartsWith":"my-"}' },
-  { key: 'user / user_in', label: '按员工用户名匹配（in 为数组）', example: '{"user_in":["user04","user05"]}' },
-  { key: 'token_name', label: '按 API Key 名称匹配', example: '{"token_name":"user04"}' },
+  { key: 'modelStartsWith', label: '模型以指定前缀开头', example: '{"modelStartsWith":"JX-"}' },
+  { key: 'user / user_in', label: '按成员用户名匹配（in 为数组）', example: '{"user_in":["JX04","JX05"]}' },
+  { key: 'token_name', label: '按 API Key 名称匹配', example: '{"token_name":"JX04"}' },
   { key: 'hour_in / hour_range', label: '按本地小时匹配；range 为左闭右开', example: '{"hour_range":[9,12]}' },
   { key: 'weekday_range', label: '按星期匹配（周一=1，周日=7，两端包含）', example: '{"weekday_range":[1,5]}' },
   { key: 'token_used_today_gte', label: '有效当日已用额度 ≥ 阈值（quota）', example: '{"token_used_today_gte":50000000}' },
@@ -112,8 +112,8 @@ const FALLBACK_JS_TEMPLATE = [
   '//          api.getUser(id)、api.addAudit({action, summary, target_type, target_id})',
   'function onRequest(ctx) {',
   "  api.log('model=' + ctx.request.model + ' user=' + ctx.user.username + ' hour=' + ctx.hour);",
-  '  // 示例：对 test-user 员工在 22:00–07:00 拒绝请求',
-  "  // if (ctx.user.username === 'test-user' && (ctx.hour >= 22 || ctx.hour < 7)) {",
+  '  // 示例：对 JX-test 成员在 22:00–07:00 拒绝请求',
+  "  // if (ctx.user.username === 'JX-test' && (ctx.hour >= 22 || ctx.hour < 7)) {",
   "  //   ctx.reject = { status: 403, message: '当前时段不可用', code: 'time_blocked' };",
   '  // }',
   '}',
@@ -128,7 +128,7 @@ const JS_HOST_API = [
   ['api.setChannelPriority(id, priority)', '调整渠道优先级（-1000–1000）'],
   ['api.getToken(id)', '读取令牌快照（不含密钥）'],
   ['api.setTokenStatus(id, status)', '启用 / 停用令牌（1 / 2）'],
-  ['api.getUser(id)', '读取员工快照'],
+  ['api.getUser(id)', '读取成员快照'],
   ['api.addAudit({action, summary, target_type, target_id})', '写入审计日志'],
 ];
 
@@ -148,9 +148,9 @@ const DECL_TEMPLATES = [
     id: 'force-channel',
     label: '按用户强制渠道',
     name: '按用户强制渠道',
-    description: '把指定员工（示例 user01、user02）的请求强制优先路由到 Deepseek 渠道',
+    description: '把指定成员（示例 JX01、JX02）的请求强制优先路由到 Deepseek 渠道',
     trigger: 'request', scope: 'request', schedule_every: 0, cron_expr: '',
-    when: { user_in: ['user01', 'user02'] },
+    when: { user_in: ['JX01', 'JX02'] },
     then: [{ type: 'route.force_channel', channel: 'Deepseek' }],
     hint: '请将 when.user_in 中的用户名与 then.channel 的渠道名（或渠道 id）替换为实际值；渠道不存在时该动作会失败并写入运行记录',
   },
@@ -182,7 +182,7 @@ const DECL_TEMPLATES = [
     trigger: 'schedule', scope: 'tokens', schedule_every: 60, cron_expr: '',
     when: { quota_used_percent_gte: 100 },
     then: [{ type: 'token.disable' }],
-    hint: 'quota_used_percent_gte 基于当前订阅预算使用率；token.disable 仅可用于 scope=tokens 的定时/混合规则；系统已内置更完整的「每日预算封顶（按员工预算）」规则，通常无需重复创建',
+    hint: 'quota_used_percent_gte 基于当前订阅预算使用率；token.disable 仅可用于 scope=tokens 的定时/混合规则；系统已内置更完整的「每日预算封顶（按成员预算）」规则，通常无需重复创建',
   },
   {
     id: 'subscription-reset',
@@ -209,12 +209,12 @@ const DECL_TEMPLATES = [
 function jsTemplates() {
   const base = (state && state.meta && state.meta.jsTemplate) || FALLBACK_JS_TEMPLATE;
   return [
-    { id: 'base', label: '基础模板（请求日志）', description: '后端提供的基础模板：在每次请求时记录员工与模型，不改变请求', script: base, trigger: 'request', scope: 'request' },
+    { id: 'base', label: '基础模板（请求日志）', description: '后端提供的基础模板：在每次请求时记录成员与模型，不改变请求', script: base, trigger: 'request', scope: 'request' },
     {
       id: 'reject-night',
       label: '请求拦截示例（onRequest）',
-      description: '对 test-user 员工在 22:00–07:00 拒绝请求',
-      script: "function onRequest(ctx) {\n  if (ctx.user.username === 'test-user' && (ctx.hour >= 22 || ctx.hour < 7)) {\n    ctx.reject = { status: 403, message: '当前时段不可用', code: 'time_blocked' };\n  }\n}\n",
+      description: '对 JX-test 成员在 22:00–07:00 拒绝请求',
+      script: "function onRequest(ctx) {\n  if (ctx.user.username === 'JX-test' && (ctx.hour >= 22 || ctx.hour < 7)) {\n    ctx.reject = { status: 403, message: '当前时段不可用', code: 'time_blocked' };\n  }\n}\n",
       trigger: 'request', scope: 'request',
     },
     {
@@ -516,7 +516,7 @@ function budgetYuanLabel(value) {
 }
 
 // Text shared by the date-cap rule card and the builtin edit modal, e.g.
-// "按员工每日预算执行 · 26 人（¥50 × 25，¥10 × 1）".  The overview is a
+// "按成员每日预算执行 · 26 人（¥50 × 25，¥10 × 1）".  The overview is a
 // read-only snapshot from GET /api/admin/mods meta.daily_budget_overview.
 function dailyBudgetOverviewText() {
   const ov = dailyBudgetOverview();
@@ -525,8 +525,8 @@ function dailyBudgetOverviewText() {
   if (!employees) {
     const def = Number(ov.default_budget);
     return Number.isFinite(def)
-      ? `按员工每日预算执行 · 暂无有效日预算员工（默认 ${budgetYuanLabel(def)}）`
-      : '按员工每日预算执行 · 暂无有效日预算员工';
+      ? `按成员每日预算执行 · 暂无有效日预算成员（默认 ${budgetYuanLabel(def)}）`
+      : '按成员每日预算执行 · 暂无有效日预算成员';
   }
   let parts = [];
   const counts = ov.counts_by_budget && typeof ov.counts_by_budget === 'object' && !Array.isArray(ov.counts_by_budget)
@@ -546,7 +546,7 @@ function dailyBudgetOverviewText() {
     }
     parts = Array.from(tally.entries()).map(([k, n]) => `${budgetYuanLabel(k)} × ${formatNumber(n)}`);
   }
-  return `按员工每日预算执行 · ${formatNumber(employees)} 人${parts.length ? `（${parts.join('，')}）` : ''}`;
+  return `按成员每日预算执行 · ${formatNumber(employees)} 人${parts.length ? `（${parts.join('，')}）` : ''}`;
 }
 
 function configSummary(mod) {
@@ -554,7 +554,7 @@ function configSummary(mod) {
   const type = String(mod.builtin_key || '');
   const qpu = state.quotaPerUnit || 1000000;
   if (type === 'daily_cap') {
-    return dailyBudgetOverviewText() || '按员工每日预算执行（预算来源：员工与额度 → 每日预算）';
+    return dailyBudgetOverviewText() || '按成员每日预算执行（预算来源：成员管理 → 每日预算）';
   }
   if (type === 'minimax_priority') {
     const parts = [];
@@ -984,7 +984,7 @@ function builtinInfo(mod) {
   const qpu = state.quotaPerUnit || 1000000;
   if (key === 'subscription_reset') {
     return {
-      hint: '按照订阅周期（daily / weekly / monthly）自动把到期订阅的用量归零，并按员工每日预算恢复被自动停用的令牌（预算内恢复、预算用尽保持；管理员/无有效日预算的遗留停用恢复）；无需额外配置项，建议保持 config 为 {}',
+      hint: '按照订阅周期（daily / weekly / monthly）自动把到期订阅的用量归零，并按成员每日预算恢复被自动停用的令牌（预算内恢复、预算用尽保持；管理员/无有效日预算的遗留停用恢复）；无需额外配置项，建议保持 config 为 {}',
       items: ['config：建议保持 {}', 'schedule_every：检查频率（秒），最短 5 秒；实际重置按订阅周期边界幂等执行'],
     };
   }
@@ -992,12 +992,12 @@ function builtinInfo(mod) {
     const overviewText = dailyBudgetOverviewText();
     const qpuText = `当前 1 元 = ${formatNumber(qpu)} quota`;
     return {
-      hint: '按员工当前 active 日订阅的每日预算执行：对每个启用令牌统计所属员工有效当日消费（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该员工每日预算即停用其全部启用令牌并标记 auto_disabled=1；次日由「每日订阅重置」规则恢复',
+      hint: '按成员当前 active 日订阅的每日预算执行：对每个启用令牌统计所属成员有效当日消费（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该成员每日预算即停用其全部启用令牌并标记 auto_disabled=1；次日由「每日订阅重置」规则恢复',
       items: [
-        `预算来源：员工与额度 → 每日预算（默认 ¥50，可逐人修改）；${qpuText}。改预算后下一次请求即生效，规则在 60 秒内按新预算执行`,
-        overviewText ? `当前员工预算：${overviewText.replace(/^按员工每日预算执行 · /, '')}` : '当前员工预算：暂无有效日预算员工',
-        '管理员账号（role ≥ 100）豁免；无 active 订阅、每日预算 ≤ 0 的员工跳过；周/月/never 订阅由 relay 按周期预算负责，不能拿月预算当日预算',
-        'config：无需配置，可保持 {"mode": "employee_daily_budget"} 或留空 {}；旧 threshold_quota 已废弃，填写会被后端拒绝并提示到「员工与额度」修改',
+        `预算来源：成员管理 → 每日预算（默认 ¥50，可逐人修改）；${qpuText}。改预算后下一次请求即生效，规则在 60 秒内按新预算执行`,
+        overviewText ? `当前成员预算：${overviewText.replace(/^按成员每日预算执行 · /, '')}` : '当前成员预算：暂无有效日预算成员',
+        '管理员账号（role ≥ 100）豁免；无 active 订阅、每日预算 ≤ 0 的成员跳过；周/月/never 订阅由 relay 按周期预算负责，不能拿月预算当日预算',
+        'config：无需配置，可保持 {"mode": "employee_daily_budget"} 或留空 {}；旧 threshold_quota 已废弃，填写会被后端拒绝并提示到「成员管理」修改',
         'schedule_every：检查频率（秒），最短 5 秒；默认 60 秒',
       ],
     };
@@ -1065,7 +1065,7 @@ function openBuiltinForm(mod) {
     </div>
     <div class="adm-form-section">
       <div class="adm-form-section-title">规则配置 config</div>
-      ${budgetText ? `<div class="adm-notice is-info">${icon('users', 16)}<div><b>当前员工每日预算</b>：${esc(budgetText.replace(/^按员工每日预算执行 · /, ''))}。预算在「员工与额度」中逐人修改，规则自动按最新预算执行；此处无需填写阈值</div></div>` : ''}
+      ${budgetText ? `<div class="adm-notice is-info">${icon('users', 16)}<div><b>当前成员每日预算</b>：${esc(budgetText.replace(/^按成员每日预算执行 · /, ''))}。预算在「成员管理」中逐人修改，规则自动按最新预算执行；此处无需填写阈值</div></div>` : ''}
       <p class="field-hint">${esc(info.hint)}</p>
       <textarea id="mod-builtin-config" name="config" data-field="config" class="textarea adm-textarea-code" rows="9" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="内置规则 config JSON">${esc(configText)}</textarea>
       <p class="field-error" data-error-for="config" role="alert"></p>
@@ -1244,7 +1244,7 @@ function openRuleForm(mod = null) {
       <div class="adm-form-grid">
         <div class="field">
           <label class="field-label" for="mod-when"><span class="adm-code-label">when</span> 条件 <span class="adm-json-badge">JSON 对象</span></label>
-          <textarea id="mod-when" name="when" data-field="when" class="textarea adm-textarea-code" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder='{ "user_in": ["user01"] }'>${esc(whenText)}</textarea>
+          <textarea id="mod-when" name="when" data-field="when" class="textarea adm-textarea-code" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder='{ "user_in": ["JX01"] }'>${esc(whenText)}</textarea>
           <p class="field-hint">满足条件时才执行 then；<span class="mono">{}</span> 或 <span class="mono">{"always": true}</span> 表示始终命中</p>
           <p class="field-error" data-error-for="when" role="alert"></p>
         </div>
@@ -1403,7 +1403,7 @@ function openRuleForm(mod = null) {
         }
         clearFieldErrors(form);
         form.querySelector('.adm-form-error')?.setAttribute('hidden', '');
-        if (jsTplHint) { jsTplHint.hidden = false; jsTplHint.textContent = '模板已填入；请根据实际员工 / 渠道 / 选项键调整脚本；保存时后端会做语法与钩子校验'; }
+        if (jsTplHint) { jsTplHint.hidden = false; jsTplHint.textContent = '模板已填入；请根据实际成员 / 渠道 / 选项键调整脚本；保存时后端会做语法与钩子校验'; }
       });
 
       // Typing in a field clears its own validation hint (errors are re-validated on submit).
@@ -1474,7 +1474,7 @@ function openRuleForm(mod = null) {
         if (whenRaw) {
           try {
             const parsed = JSON.parse(whenRaw);
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) errors.when = 'when 必须是 JSON 对象，例如 {"user_in":["user01"]}';
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) errors.when = 'when 必须是 JSON 对象，例如 {"user_in":["JX01"]}';
             else whenOut = parsed;
           } catch (e) { errors.when = `when 不是合法的 JSON：${e && e.message ? e.message : '语法错误'}`; }
         }

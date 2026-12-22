@@ -9,7 +9,7 @@ invalid immediately on the next request — no session table or cleanup needed.
 Usage
 -----
   python scripts/reset_password.py root --password 'NewStrongPass!2026'
-  python scripts/reset_password.py --username user01 --generate
+  python scripts/reset_password.py --username JX01 --generate
   python scripts/reset_password.py --list
   python scripts/reset_password.py root --generate --all-sessions
 
@@ -121,7 +121,7 @@ def _list_users(conn: sqlite3.Connection) -> int:
     print("%-4s %-20s %-16s %-8s %-6s %s" % ("ID", "用户名", "显示名", "角色", "状态", "最近登录"))
     print("-" * 72)
     for r in rows:
-        role = "管理员" if int(r["role"] or 0) >= 100 else "员工"
+        role = "管理员" if int(r["role"] or 0) >= 100 else "成员"
         status = "启用" if int(r["status"] or 0) == 1 else "停用"
         login = fmt_ts(r["last_login_at"]) if r["last_login_at"] else "从未"
         print("%-4d %-20s %-16s %-8s %-6s %s" % (
@@ -222,18 +222,18 @@ def reset_password(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="reset_password.py",
-        description="重置 MyAPI 管理员/员工密码，并立即使该账号的旧会话失效（会话绑定密码哈希摘要）。",
+        description="重置 MyAPI 管理员/成员密码，并立即使该账号的旧会话失效（会话绑定密码哈希摘要）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例：\n"
             "  python scripts/reset_password.py --list\n"
             "  python scripts/reset_password.py root --password 'NewStrongPass!2026'\n"
-            "  python scripts/reset_password.py --username user01 --generate\n"
+            "  python scripts/reset_password.py --username JX01 --generate\n"
             "  python scripts/reset_password.py root --generate --all-sessions   # 所有用户会话也失效\n\n"
             "说明：\n"
             "  * 新密码 8–128 位，UTF-8 编码后不超过 72 字节（bcrypt 限制）。\n"
             "  * 改密后该账号全部旧登录 Cookie 立即失效；新密码请通过安全渠道交付。\n"
-            "  * 员工（role=1）不是管理员，只能用于 API Key 转发；重置其密码不影响 API Key。\n"
+            "  * 成员（role=1）不是管理员，只能用于 API Key 转发；重置其密码不影响 API Key。\n"
             "  * 仅接受 bcrypt 旧哈希的账号；Argon2id 导入账号也应用本脚本重置一次。\n"
         ),
     )
@@ -302,7 +302,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     print("密码已重置")
     print("  数据库  : %s" % display_path(db_path))
-    print("  账号    : %s（id=%d，%s）" % (result["username"], result["user_id"], "管理员" if result["role"] >= 100 else "员工"))
+    print("  账号    : %s（id=%d，%s）" % (result["username"], result["user_id"], "管理员" if result["role"] >= 100 else "成员"))
     if result["generated_password"]:
         print("  新密码  : %s（仅本次显示，请立即妥善保存）" % result["generated_password"])
     elif password is not None and not args.password:

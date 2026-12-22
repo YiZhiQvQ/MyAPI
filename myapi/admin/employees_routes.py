@@ -151,14 +151,14 @@ def create_employee(
 
     audit(
         db, admin, "employee.create", "employee", user_id,
-        "创建员工 %s" % (display_name or username),
+        "创建成员 %s" % (display_name or username),
         {"username": username, "daily_budget": str(budget_dec), "create_token": bool(create_token)},
         ip=request_ip(request),
     )
     if token_id:
         audit(
             db, admin, "token.create", "token", token_id,
-            "为员工 %s 创建 API Key" % display_name,
+            "为成员 %s 创建 API Key" % display_name,
             {"user_id": user_id, "name": token_name}, ip=request_ip(request),
         )
     emp = employee_summary(db, user_id, now=now) or {}
@@ -170,7 +170,7 @@ def create_employee(
     return {
         "employee": emp,
         "token": token_obj,
-        "message": "员工已创建" + ("，请立即保存 API Key（仅显示一次）" if token_obj else ""),
+        "message": "成员已创建" + ("，请立即保存 API Key（仅显示一次）" if token_obj else ""),
     }
 
 
@@ -181,7 +181,7 @@ def update_employee(
     payload: Dict[str, Any] = Body(...),
     admin: Dict[str, Any] = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    employee_id = parse_id(employee_id, "员工 ID")
+    employee_id = parse_id(employee_id, "成员 ID")
     db: Database = request.app.state.db
     now = now_ts()
     tz = get_timezone_offset(db)
@@ -189,7 +189,7 @@ def update_employee(
     body = body_dict(payload)
     user = db.query_one("SELECT * FROM users WHERE id=?", (employee_id,))
     if user is None:
-        raise ApiError(404, "员工不存在", "not_found")
+        raise ApiError(404, "成员不存在", "not_found")
 
     sets: List[str] = []
     params: List[Any] = []
@@ -243,7 +243,7 @@ def update_employee(
 
     audit(
         db, admin, "employee.update", "employee", employee_id,
-        "更新员工 %s" % (clean_text(body.get("display_name"), 64) or user.get("username") or employee_id),
+        "更新成员 %s" % (clean_text(body.get("display_name"), 64) or user.get("username") or employee_id),
         {"fields": changed}, ip=request_ip(request),
     )
     if amount_q is not None and budget_dec is not None:
@@ -262,12 +262,12 @@ def reset_employee_password(
     payload: Dict[str, Any] = Body(...),
     admin: Dict[str, Any] = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    employee_id = parse_id(employee_id, "员工 ID")
+    employee_id = parse_id(employee_id, "成员 ID")
     db: Database = request.app.state.db
     body = body_dict(payload)
     user = db.query_one("SELECT * FROM users WHERE id=?", (employee_id,))
     if user is None:
-        raise ApiError(404, "员工不存在", "not_found")
+        raise ApiError(404, "成员不存在", "not_found")
     password = str(body.get("new_password") or "")
     try:
         validate_password(password)
@@ -279,7 +279,7 @@ def reset_employee_password(
         (hash_password(password), now, employee_id),
     )
     audit(db, admin, "employee.reset_password", "employee", employee_id,
-          "重置员工 %s 的密码" % (user.get("display_name") or user.get("username")),
+          "重置成员 %s 的密码" % (user.get("display_name") or user.get("username")),
           ip=request_ip(request))
     return {"ok": True, "message": "密码已重置"}
 
@@ -290,13 +290,13 @@ def reset_employee_quota(
     request: Request,
     admin: Dict[str, Any] = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    employee_id = parse_id(employee_id, "员工 ID")
+    employee_id = parse_id(employee_id, "成员 ID")
     db: Database = request.app.state.db
     now = now_ts()
     tz = get_timezone_offset(db)
     user = db.query_one("SELECT * FROM users WHERE id=?", (employee_id,))
     if user is None:
-        raise ApiError(404, "员工不存在", "not_found")
+        raise ApiError(404, "成员不存在", "not_found")
     with db.transaction() as conn:
         sub = conn.execute(
             "SELECT * FROM user_subscriptions WHERE user_id=? AND status=1 "
@@ -318,7 +318,7 @@ def reset_employee_quota(
             (now, employee_id),
         )
     audit(db, admin, "employee.reset_quota", "employee", employee_id,
-          "重置员工 %s 的今日额度" % (user.get("display_name") or user.get("username")),
+          "重置成员 %s 的今日额度" % (user.get("display_name") or user.get("username")),
           ip=request_ip(request))
     return {
         "ok": True,
@@ -333,11 +333,11 @@ def delete_employee(
     request: Request,
     admin: Dict[str, Any] = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    employee_id = parse_id(employee_id, "员工 ID")
+    employee_id = parse_id(employee_id, "成员 ID")
     db: Database = request.app.state.db
     user = db.query_one("SELECT * FROM users WHERE id=?", (employee_id,))
     if user is None:
-        raise ApiError(404, "员工不存在", "not_found")
+        raise ApiError(404, "成员不存在", "not_found")
     if employee_id == int(admin["id"]):
         raise ApiError(400, "不能删除当前登录的账号", "cannot_delete_self")
     now = now_ts()
@@ -351,10 +351,10 @@ def delete_employee(
         conn.execute("DELETE FROM quota_reservations WHERE user_id=?", (employee_id,))
         conn.execute("DELETE FROM users WHERE id=?", (employee_id,))
     audit(db, admin, "employee.delete", "employee", employee_id,
-          "删除员工 %s（同时失效其全部 API Key；历史用量记录保留，显示为已删除）"
+          "删除成员 %s（同时失效其全部 API Key；历史用量记录保留，显示为已删除）"
           % (user.get("display_name") or user.get("username")),
           ip=request_ip(request))
     return {
         "ok": True,
-        "message": "员工已删除；其登录账号与全部 API Key 立即失效，历史用量记录仍会保留并标记为（已删除）",
+        "message": "成员已删除；其登录账号与全部 API Key 立即失效，历史用量记录仍会保留并标记为（已删除）",
     }

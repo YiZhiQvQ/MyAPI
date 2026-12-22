@@ -410,7 +410,7 @@ function shellHtml() {
   return `<div class="adm-page adm-tokens">
     <header class="adm-head">
       <div class="adm-head-main">
-        <h1 class="adm-title">API 令牌</h1>
+        <h1 class="adm-title">令牌管理</h1>
         <p class="adm-sub">管理 API 密钥、可用模型与访问限制</p>
       </div>
       <div class="adm-actions">
@@ -422,8 +422,8 @@ function shellHtml() {
     <section class="adm-stats" id="adm-tok-stats" aria-label="令牌概览"></section>
     <section class="adm-toolbar" aria-label="筛选令牌">
       <label class="adm-filter">
-        <span class="adm-filter-label">员工</span>
-        <select id="adm-tok-employee" class="select" aria-label="按所属员工筛选"><option value="">全部员工</option></select>
+        <span class="adm-filter-label">成员</span>
+        <select id="adm-tok-employee" class="select" aria-label="按所属成员筛选"><option value="">全部成员</option></select>
       </label>
       <label class="adm-filter">
         <span class="adm-filter-label">状态</span>
@@ -435,7 +435,7 @@ function shellHtml() {
       </label>
       <div class="search-field adm-search-grow">
         ${icon('search', 16)}
-        <input id="adm-tok-q" class="input" type="search" placeholder="搜索令牌名称、员工或 Key 尾部…" aria-label="搜索令牌" autocomplete="off" maxlength="80" spellcheck="false">
+        <input id="adm-tok-q" class="input" type="search" placeholder="搜索令牌名称、成员或 Key 尾部…" aria-label="搜索令牌" autocomplete="off" maxlength="80" spellcheck="false">
         <button type="button" class="search-clear" data-action="clear-q" aria-label="清除搜索" title="清除搜索" hidden>${icon('close', 13)}</button>
       </div>
       <span class="adm-toolbar-spacer"></span>
@@ -479,7 +479,7 @@ function renderStats() {
     <div class="adm-stat${auto > 0 ? ' is-warn' : ''}">
       <div class="adm-stat-head"><span class="adm-stat-label">预算自动停用</span><span class="adm-stat-ico ${auto > 0 ? 'is-amber' : 'is-muted'}">${icon('alert', 16)}</span></div>
       <div class="adm-stat-val${auto > 0 ? ' is-warning-text' : ''}">${esc(formatNumber(auto))}<span class="adm-stat-unit">个</span></div>
-      <div class="adm-stat-sub">${auto > 0 ? '重置员工额度 / 启用 / 轮换后可恢复' : '暂无因预算自动停用的令牌'}</div>
+      <div class="adm-stat-sub">${auto > 0 ? '重置成员额度 / 启用 / 轮换后可恢复' : '暂无因预算自动停用的令牌'}</div>
     </div>
     <div class="adm-stat">
       <div class="adm-stat-head"><span class="adm-stat-label">今日消费</span><span class="adm-stat-ico is-violet">${icon('coins', 16)}</span></div>
@@ -493,7 +493,7 @@ function statusCell(item) {
   const auto = Number(item.auto_disabled) === 1;
   const expired = isExpired(item.expires_at);
   let badge;
-  if (auto) badge = `<span class="badge badge-warning" title="因达到预算上限被自动停用；重置员工额度、启用或轮换后恢复"><span class="dot"></span>预算停用</span>`;
+  if (auto) badge = `<span class="badge badge-warning" title="因达到预算上限被自动停用；重置成员额度、启用或轮换后恢复"><span class="dot"></span>预算停用</span>`;
   else if (status === 1 && expired) badge = `<span class="badge badge-warning" title="已超过有效期，调用会被拒绝"><span class="dot"></span>已过期</span>`;
   else if (status === 1) badge = '<span class="badge badge-success"><span class="dot"></span>启用</span>';
   else badge = '<span class="badge badge-neutral"><span class="dot"></span>停用</span>';
@@ -519,7 +519,7 @@ function modelCell(item) {
 
 function rowHtml(item) {
   const id = Number(item.id);
-  const empName = item.employee_name || item.employee_username || '未知员工';
+  const empName = item.employee_name || item.employee_username || '未知成员';
   const name = item.name || '未命名令牌';
   const expires = Number(item.expires_at) > 0 ? Number(item.expires_at) : 0;
   const expired = isExpired(expires);
@@ -576,7 +576,7 @@ function renderList() {
     box.innerHTML = `${strip}<div class="state adm-empty">
       <span class="state-icon">${icon('key', 22)}</span>
       <div class="state-title">${filtered ? '没有符合条件的令牌' : '还没有 API 令牌'}</div>
-      <p class="state-desc">${filtered ? '试试调整搜索关键词、所属员工或状态筛选' : '为员工创建第一个 API 令牌；创建时会完整展示一次密钥，请立即复制保存'}</p>
+      <p class="state-desc">${filtered ? '试试调整搜索关键词、所属成员或状态筛选' : '为成员创建第一个 API 令牌；创建时会完整展示一次密钥，请立即复制保存'}</p>
       <div class="state-actions">${filtered
         ? `<button type="button" class="btn btn-outline btn-sm" data-action="reset-filters">${icon('rotate', 15)}清空筛选</button>`
         : `<button type="button" class="btn btn-primary btn-sm" data-action="add-token">${icon('plus', 15)}新建令牌</button>`}</div>
@@ -590,7 +590,7 @@ function renderList() {
         <thead>
           <tr>
             <th scope="col">令牌</th>
-            <th scope="col">所属员工</th>
+            <th scope="col">所属成员</th>
             <th scope="col">状态</th>
             <th scope="col">IP 白名单</th>
             <th scope="col">模型限制</th>
@@ -610,10 +610,10 @@ function syncEmployeeOptions() {
   const current = state.filters.employee_id;
   const emps = state.employees.slice();
   if (current && !emps.some((e) => String(e.id) === String(current))) {
-    emps.push({ id: current, username: `#${current}`, display_name: `员工 #${current}` });
+    emps.push({ id: current, username: `#${current}`, display_name: `成员 #${current}` });
   }
-  sel.innerHTML = `<option value="">全部员工</option>${emps.map((e) => {
-    const name = e.display_name || e.username || `员工 #${e.id}`;
+  sel.innerHTML = `<option value="">全部成员</option>${emps.map((e) => {
+    const name = e.display_name || e.username || `成员 #${e.id}`;
     const uname = e.username || '';
     const label = uname && uname !== name ? `${name}（@${uname}）` : name;
     return `<option value="${esc(String(e.id))}">${esc(label)}</option>`;
@@ -800,7 +800,7 @@ async function toggleToken(item) {
     const ok = await confirmDialog({
       title: auto ? '启用并恢复令牌？' : '启用令牌？',
       message: auto
-        ? `「${name}」此前因预算达到上限被自动停用；启用后将恢复调用并清除「自动停用」标记；请确认该员工当前预算充足，否则调用可能继续被预算策略拦截`
+        ? `「${name}」此前因预算达到上限被自动停用；启用后将恢复调用并清除「自动停用」标记；请确认该成员当前预算充足，否则调用可能继续被预算策略拦截`
         : `启用后，持有「${name}」密钥的客户端即可继续调用 API`,
       confirmText: auto ? '启用并恢复' : '启用令牌',
       icon: 'power',
@@ -865,10 +865,10 @@ function openTokenForm(item = null) {
   const emps = state.employees.slice();
   const presetEmp = !isEdit ? String(state.filters.employee_id || '') : '';
   if (presetEmp && !emps.some((e) => String(e.id) === presetEmp)) {
-    emps.push({ id: presetEmp, username: `#${presetEmp}`, display_name: `员工 #${presetEmp}` });
+    emps.push({ id: presetEmp, username: `#${presetEmp}`, display_name: `成员 #${presetEmp}` });
   }
   const empOptions = emps.map((e) => {
-    const name = e.display_name || e.username || `员工 #${e.id}`;
+    const name = e.display_name || e.username || `成员 #${e.id}`;
     const uname = e.username || '';
     const label = uname && uname !== name ? `${name}（@${uname}）` : name;
     return `<option value="${esc(String(e.id))}"${presetEmp === String(e.id) ? ' selected' : ''}>${esc(label)}</option>`;
@@ -905,11 +905,11 @@ function openTokenForm(item = null) {
       <div class="adm-form-grid">
         ${isEdit ? '' : `
         <div class="field">
-          <label class="field-label" for="tok-employee">所属员工 <span class="req">*</span></label>
+          <label class="field-label" for="tok-employee">所属成员 <span class="req">*</span></label>
           <select id="tok-employee" name="user_id" data-field="user_id" class="select" aria-describedby="tok-employee-hint">
-            <option value="">请选择员工…</option>${empOptions}
+            <option value="">请选择成员…</option>${empOptions}
           </select>
-          <p class="field-hint" id="tok-employee-hint">令牌归属于该员工，消耗计入其每日预算；创建后不可更换所属员工</p>
+          <p class="field-hint" id="tok-employee-hint">令牌归属于该成员，消耗计入其每日预算；创建后不可更换所属成员</p>
           <p class="field-error" data-error-for="user_id" role="alert"></p>
         </div>`}
         <div class="field">
@@ -969,7 +969,7 @@ function openTokenForm(item = null) {
 
   mountFormModal({
     title: isEdit ? `编辑令牌 · ${item.name || ''}` : '新建 API 令牌',
-    subtitle: isEdit ? '修改名称、来源 IP、可用模型与有效期；不会改变密钥本身' : '创建后完整密钥仅展示一次，请确认所属员工与访问范围',
+    subtitle: isEdit ? '修改名称、来源 IP、可用模型与有效期；不会改变密钥本身' : '创建后完整密钥仅展示一次，请确认所属成员与访问范围',
     size: 'lg',
     body,
     submitText: isEdit ? '保存修改' : '创建令牌',
@@ -1181,8 +1181,8 @@ function openTokenForm(item = null) {
       if (!name) errors.name = '请输入令牌名称';
       else if (name.length > 64) errors.name = '令牌名称不能超过 64 个字符';
       if (!isEdit) {
-        if (!userId) errors.user_id = '请选择所属员工';
-        else if (!emps.some((e) => String(e.id) === String(userId))) errors.user_id = '所选员工不存在，请刷新后重试';
+        if (!userId) errors.user_id = '请选择所属成员';
+        else if (!emps.some((e) => String(e.id) === String(userId))) errors.user_id = '所选成员不存在，请刷新后重试';
       }
       if (allowIpsVal.length > 1000) errors.allow_ips = 'IP 白名单内容过长（最多 1000 字符）';
       if (enabled && !limits.length) errors.model_limits = '已开启模型限制，请至少勾选一个模型；或关闭模型限制';

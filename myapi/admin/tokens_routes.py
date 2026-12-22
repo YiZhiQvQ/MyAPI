@@ -34,7 +34,7 @@ def _like(text: str) -> str:
 def _base_query() -> str:
     return (
         "SELECT t.*, u.username AS employee_username, "
-        "COALESCE(NULLIF(u.display_name, ''), u.username, '未知员工') AS employee_name, "
+        "COALESCE(NULLIF(u.display_name, ''), u.username, '未知成员') AS employee_name, "
         "u.role AS employee_role, u.status AS employee_status "
         "FROM tokens t LEFT JOIN users u ON u.id = t.user_id "
     )
@@ -133,7 +133,7 @@ def _token_payloads(db: Database, rows: Sequence[Dict[str, Any]]) -> List[Dict[s
         out.append({
             "id": tid,
             "user_id": int(r["user_id"]),
-            "employee_name": r.get("employee_name") or "未知员工",
+            "employee_name": r.get("employee_name") or "未知成员",
             "employee_username": r.get("employee_username") or "",
             "name": r.get("name") or "",
             "masked_key": mask_key(r.get("key") or ""),
@@ -181,9 +181,9 @@ def list_tokens(
     employee_raw = (qp.get("employee_id") or "").strip()
     if employee_raw and employee_raw != "all":
         try:
-            emp_id = parse_id(employee_raw, "员工筛选参数")
+            emp_id = parse_id(employee_raw, "成员筛选参数")
         except ApiError:
-            raise ApiError(400, "员工筛选参数无效")
+            raise ApiError(400, "成员筛选参数无效")
         conds.append("t.user_id = ?")
         args.append(emp_id)
     status_raw = (qp.get("status") or "all").strip().lower()
@@ -218,10 +218,10 @@ def create_token(
     db: Database = request.app.state.db
     body = body_dict(payload)
     now = now_ts()
-    user_id = parse_id(body.get("user_id"), "所属员工")
+    user_id = parse_id(body.get("user_id"), "所属成员")
     user = db.query_one("SELECT * FROM users WHERE id=?", (user_id,))
     if user is None:
-        raise ApiError(404, "所属员工不存在", "not_found")
+        raise ApiError(404, "所属成员不存在", "not_found")
     name = ensure_str(body.get("name"), "令牌名称", 1, 64)
     allow_ips = validate_allow_ips(body.get("allow_ips", ""))
     models = _enabled_model_names(db)
@@ -247,7 +247,7 @@ def create_token(
             expires_at, now, now,
         ),
     )
-    audit(db, admin, "token.create", "token", cur, "为员工 %s 创建令牌 %s" % (user.get("display_name") or user.get("username"), name),
+    audit(db, admin, "token.create", "token", cur, "为成员 %s 创建令牌 %s" % (user.get("display_name") or user.get("username"), name),
           {"user_id": user_id, "model_limits": limits_text}, ip=request_ip(request))
     token = get_token_payload(db, cur) or {}
     token["key"] = key

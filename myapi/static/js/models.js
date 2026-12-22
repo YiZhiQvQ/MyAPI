@@ -260,34 +260,51 @@ function modelCardHtml(model) {
     : `<div class="adm-model-lock-note" title="${esc(deleteReason)}">${icon('lock', 12)}<span>不可删除：${esc(deleteReason)}</span></div>`;
   const summaryText = pricing.priceSummary || (pricing.mode === 'custom' ? '自定义计费表达式' : (pricing.expression || '使用默认兜底表达式'));
   const exprText = pricing.mode === 'custom' ? (pricing.customExpression || pricing.expression || '') : '';
-  // 近期性能：最近 10 次调用的平均首字 TTFT + 输出吞吐 TPS（仅成功调用计入指标；非流式无独立首字，不计入 TTFT）。
+  // 近期性能：同一批「最近 20 次成功的流式调用」同时计算平均首字 TTFT 与输出吞吐 TPS；
+  // 非流式无独立首字且耗时口径不同，不混入；模型完全没有流式样本时，TPS 回退为最近 20 次成功非流式调用。
   const recent = (model.recent_perf && typeof model.recent_perf === 'object') ? model.recent_perf : {};
-  const rLimit = Math.max(1, Math.round(num(recent.sample_limit, 10)));
+  const rLimit = Math.max(1, Math.round(num(recent.sample_limit, 20)));
+  const rMode = recent.mode === 'stream' || recent.mode === 'nonstream' ? recent.mode : null;
   const rCalls = Math.max(0, Math.round(num(recent.calls)));
-  const rOk = Math.max(0, Math.round(num(recent.ok_calls)));
   const rTtftRaw = recent.avg_ttft_ms;
   const rTtft = rTtftRaw !== null && rTtftRaw !== undefined && Number.isFinite(Number(rTtftRaw)) ? Number(rTtftRaw) : null;
   const rTpsRaw = recent.tps;
   const rTps = rTpsRaw !== null && rTpsRaw !== undefined && Number.isFinite(Number(rTpsRaw)) ? Number(rTpsRaw) : null;
   const rTtftN = Math.max(0, Math.round(num(recent.ttft_samples)));
   const rTpsN = Math.max(0, Math.round(num(recent.tps_samples)));
+  const rLatest = Number(recent.latest_at) > 0 ? Number(recent.latest_at) : null;
+  const rModeLabel = rMode === 'stream' ? '流式' : (rMode === 'nonstream' ? '非流式' : '');
+  const rHeadText = rCalls && rMode ? `近 ${esc(formatNumber(rCalls))} 次成功${rModeLabel}调用` : '暂无成功调用';
+  const rLatestText = rLatest ? `最近一次样本：${formatDateTime(rLatest, { seconds: true })}` : '暂无样本';
   const rTtftText = rTtft === null ? '—' : (rTtft >= 1000 ? `${(rTtft / 1000).toFixed(2)} s` : `${Math.round(rTtft)} ms`);
   const rTpsText = rTps === null ? '—' : `${rTps.toFixed(1)} tps`;
+  const rTtftSub = rMode === 'stream'
+    ? (rTtftN ? `流式样本 ${esc(formatNumber(rTtftN))} 条` : '暂无有效首字样本')
+    : (rMode === 'nonstream' ? '仅流式调用可统计' : '暂无可统计样本');
+  const rTpsSub = rMode === 'stream'
+    ? (rTpsN ? `同批流式样本 ${esc(formatNumber(rTpsN))} 条` : '暂无可统计样本')
+    : (rMode === 'nonstream' ? (rTpsN ? `非流式样本 ${esc(formatNumber(rTpsN))} 条 · 按总耗时` : '暂无可统计样本') : '暂无可统计样本');
+  const rTtftTitle = rMode === 'stream'
+    ? `平均首字 TTFT：取最近 ${rLimit} 次成功流式调用（${rTtftN} 条有效首字样本），与 TPS 为同一批调用；非流式没有独立首字时刻，不混入。${rLatestText}`
+    : (rMode === 'nonstream' ? `该模型没有可用的近期流式样本（无流式调用、流式样本缺少有效首字/TPS，或最新调用已转向非流式），TTFT 不统计。${rLatestText}` : `暂无成功调用样本。${rLatestText}`);
+  const rTpsTitle = rMode === 'stream'
+    ? `输出吞吐 TPS：取最近 ${rLimit} 次成功流式调用（${rTpsN} 条有效样本），输出 Tokens ÷ 解码耗时（use_time − first_token_ms/1000），与 TTFT 为同一批调用。${rLatestText}`
+    : (rMode === 'nonstream' ? `该模型没有可用的近期流式样本，改用最近的非流式调用：输出 Tokens ÷ 总耗时（use_time），${rTpsN} 条有效样本；非流式口径与流式解码 TPS 不同，不混算。${rLatestText}` : `暂无成功调用样本。${rLatestText}`);
   const perfHtml = `<div class="adm-model-perf" aria-label="近期模型性能">
       <div class="adm-model-perf-head">
         <span class="adm-model-perf-k">${icon('activity', 13)}<span>近期性能</span></span>
-        <span class="adm-model-perf-calls">${rCalls ? `最近 ${esc(formatNumber(rCalls))} 次调用${rOk === rCalls ? '' : `（成功 ${esc(formatNumber(rOk))} 次）`}` : '暂无调用'}</span>
+        <span class="adm-model-perf-calls" title="${esc(rLatestText)}">${rHeadText}</span>
       </div>
       <div class="adm-model-perf-row">
-        <div class="adm-model-perf-cell" title="平均首字 TTFT：取最近 ${rLimit} 次调用，仅统计其中成功的流式调用（${rTtftN} 条样本）；非流式没有独立首字时间，不计入">
+        <div class="adm-model-perf-cell" title="${esc(rTtftTitle)}">
           <span class="adm-model-perf-name">平均首字 TTFT</span>
           <b class="adm-model-perf-val">${esc(rTtftText)}</b>
-          <span class="adm-model-perf-sub">${rTtftN ? `流式样本 ${esc(formatNumber(rTtftN))} 条` : '暂无可统计样本'}</span>
+          <span class="adm-model-perf-sub">${rTtftSub}</span>
         </div>
-        <div class="adm-model-perf-cell" title="输出吞吐 TPS：输出 Tokens ÷ 生成耗时；流式扣除首字耗时（use_time − first_token_ms），非流式按总耗时；取自最近 ${rLimit} 次调用中成功的有效样本 ${rTpsN} 条">
+        <div class="adm-model-perf-cell" title="${esc(rTpsTitle)}">
           <span class="adm-model-perf-name">吞吐 TPS</span>
           <b class="adm-model-perf-val">${esc(rTpsText)}</b>
-          <span class="adm-model-perf-sub">${rTpsN ? `有效样本 ${esc(formatNumber(rTpsN))} 条` : '暂无可统计样本'}</span>
+          <span class="adm-model-perf-sub">${rTpsSub}</span>
         </div>
       </div>
     </div>`;
@@ -625,7 +642,7 @@ function bindRowHtml(ch, { isEdit, originalUpstream, checked }) {
           <span class="adm-bind-meta">${esc(label)} · 通配渠道自动覆盖所有模型，无需填写上游模型</span>
         </span>
       </label>
-      <div class="adm-bind-wild-note">${icon('info', 13)}<span>未设置映射时按公开模型名原样透传；该渠道在「渠道」页以 * 通配全部模型</span></div>
+      <div class="adm-bind-wild-note">${icon('info', 13)}<span>未设置映射时按公开模型名原样透传；该渠道在「渠道管理」中以 * 通配全部模型</span></div>
     </div>`;
   }
   const value = isEdit ? (originalUpstream !== undefined ? originalUpstream : '') : '';
@@ -760,7 +777,7 @@ function openModelForm(model = null) {
     const checked = originalExplicit.has(cid);
     return bindRowHtml(ch, { isEdit, originalUpstream: originalExplicit.get(cid), checked });
   }).join('');
-  const noChannelNote = hasChannels ? '' : `<div class="adm-notice is-warning">${icon('alert', 15)}<div>尚未配置渠道，启用模型前需先创建渠道并绑定；当前可先停用保存，之后在<button type="button" class="btn-link adm-inline-link" data-action="go-channels">渠道页</button>创建渠道后再启用</div></div>`;
+  const noChannelNote = hasChannels ? '' : `<div class="adm-notice is-warning">${icon('alert', 15)}<div>尚未配置渠道，启用模型前需先创建渠道并绑定；当前可先停用保存，之后在<button type="button" class="btn-link adm-inline-link" data-action="go-channels">渠道管理</button>创建渠道后再启用</div></div>`;
 
   const body = `
     <div class="adm-form-error" role="alert" hidden></div>
@@ -842,7 +859,7 @@ function openModelForm(model = null) {
       </div>
       <div class="adm-channel-bind-list" data-field="channels" role="group" aria-label="渠道绑定">${bindRows}</div>
       <div id="adm-bind-mismatch" aria-live="polite"></div>
-      <p class="field-hint adm-bind-prop-hint">启用后会出现在令牌可选列表；已开启「限制可用模型」的令牌不会自动加入新模型，需要到令牌页手动勾选</p>
+      <p class="field-hint adm-bind-prop-hint">启用后会出现在令牌可选列表；已开启「限制可用模型」的令牌不会自动加入新模型，需要到令牌管理页手动勾选</p>
       <p class="field-hint">上游模型为发往渠道的真实模型名；可点击渠道行内「获取上游模型」从上游实时拉取后下拉选择，也可直接输入</p>` : ''}
       <p class="field-error" data-error-for="channels" role="alert"></p>
     </section>`;

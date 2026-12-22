@@ -41,7 +41,7 @@ DEFAULT_AUTO_BAN_COOLDOWN = 300
 DEFAULT_SITE_NAME = "MyAPI"
 
 DEFAULT_MODEL_NAME = "my-model"
-DEFAULT_MODEL_DISPLAY = "统一模型"
-DEFAULT_MODEL_DESCRIPTION = "员工统一入口，由渠道映射到上游模型"
+DEFAULT_MODEL_DISPLAY = "JX 统一模型"
+DEFAULT_MODEL_DESCRIPTION = "成员统一入口，由渠道映射到上游模型"
 
 QUOTA_RESET_PERIODS = ("day", "week", "month", "never")

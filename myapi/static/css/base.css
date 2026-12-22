@@ -218,7 +218,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .brand-sub { margin-top: 3px; font-size: 10.5px; letter-spacing: 0.12em; color: var(--text-4); font-weight: 500; }
 
 .sidebar-nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 0 10px; }
-.nav-group + .nav-group { margin-top: 10px; }
+.nav-group + .nav-group { margin-top: 12px; }
 .nav-label {
   padding: 12px 10px 6px;
   font-size: 11px;
@@ -231,11 +231,11 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 38px;
+  gap: 11px;
+  height: 40px;
   padding: 0 10px;
-  margin: 2px 0;
-  border-radius: 8px;
+  margin: 3px 0;
+  border-radius: 9px;
   color: var(--text-2);
   font-size: 14px;
   font-weight: 450;
@@ -243,7 +243,21 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
   transition: background 0.15s var(--ease), color 0.15s var(--ease);
   outline-offset: -2px;
 }
-.nav-link .icon { flex: none; color: #6b7280; transition: color 0.15s; }
+.nav-link .icon { flex: none; color: #6b7280; transform-origin: center; transition: color 0.15s; }
+/* Optical icon sizing: every nav glyph fills the same ~18.2-unit optical box
+ * (centred), fixing the ragged look of the old sprite where the key icon was
+ * only ~9 px tall while route/layers were ~14 px.  Values are measured from
+ * each SVG glyph's getBBox() in its 24-unit viewBox (18 px rendered size). */
+.nav-link[data-route="overview"] .icon { transform: translate(0.00px, -1.20px) scale(1.071); }
+.nav-link[data-route="employees"] .icon { transform: translate(-0.07px, -0.33px) scale(0.978); }
+.nav-link[data-route="logs"] .icon { transform: translate(0.20px, 0.00px) scale(1.040); }
+.nav-link[data-route="tokens"] .icon { transform: translate(0.36px, 0.09px) scale(1.197); }
+.nav-link[data-route="models"] .icon { transform: translate(0.00px, -0.18px) scale(0.984); }
+.nav-link[data-route="channels"] .icon { transform: translate(0.00px, 0.00px) scale(0.968); }
+.nav-link[data-route="mods"] .icon { transform: translate(0.00px, 0.00px) scale(1.034); }
+.nav-link[data-route="settings"] .icon { transform: translate(0.00px, 0.00px) scale(1.137); }
+.nav-link[data-route="upgrade"] .icon { transform: translate(0.00px, 0.00px) scale(1.134); }
+.nav-link[data-route="docs"] .icon { transform: translate(0.00px, 0.00px) scale(1.011); }
 .nav-link:hover { background: var(--card-3); color: var(--text); }
 .nav-link:hover .icon { color: var(--text-2); }
 .nav-link.is-active { background: var(--blue-active); color: var(--blue); font-weight: 500; }

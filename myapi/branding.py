@@ -18,7 +18,7 @@ from . import __version__
 # Defaults used when ``site.name`` is empty/unavailable.
 DEFAULT_PRODUCT_NAME = "MyAPI"
 PRODUCT_TAGLINE = "用量中心"
-PRODUCT_SUBTITLE = "员工用量与预算管理"
+PRODUCT_SUBTITLE = "成员用量与预算管理"
 OWNER_LABEL = "管理员控制台"
 MAX_PRODUCT_NAME_CHARS = 60
 

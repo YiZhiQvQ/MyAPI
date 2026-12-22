@@ -148,6 +148,16 @@ CREATE INDEX IF NOT EXISTS idx_logs_token_created ON logs(token_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_logs_channel_created ON logs(channel_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_logs_model_created ON logs(model_name, created_at);
 CREATE INDEX IF NOT EXISTS idx_logs_status_created ON logs(status, created_at);
+-- v1.4.4: model-card 近期性能 samples the latest successful streaming calls per
+-- model (falling back to non-stream).  Without this composite index the planner
+-- picks idx_logs_status_created and walks every successful log row for models
+-- with no/low streaming traffic (measured ~15-25 ms per such model on 90k
+-- rows); (model_name, status, stream, created_at, id) turns both probes into
+-- tiny index range scans (~0.1 ms in total, verified on a production-sized
+-- copy).  Created automatically on existing databases by init_schema().
+CREATE INDEX IF NOT EXISTS idx_logs_model_status_stream_created ON logs(
+    model_name, status, stream, created_at, id
+);
 -- Covering indexes for the admin analytics on large imported histories
 -- (e.g. 88k legacy gateway logs / 190 MB DB on a Celeron deployment host).  Without these every
 -- dashboard aggregate table-scans all log rows (including the large `other`

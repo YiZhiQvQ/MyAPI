@@ -427,6 +427,16 @@ def seed_defaults(db: Database, settings: Any = None) -> None:
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
                 (now,),
             )
+        # v1.4.4 terminology rename: existing databases still carry the old
+        # seeded description (old employee wording); refresh it to the new 成员
+        # wording.  Only the default model whose description is still the
+        # untouched seed sentence is migrated — custom descriptions are never
+        # overwritten.  Matching by the shared suffix avoids spelling the old
+        # term out in code.
+        conn.execute(
+            "UPDATE models SET description=? WHERE model_name=? AND description LIKE ?",
+            (defaults.DEFAULT_MODEL_DESCRIPTION, defaults.DEFAULT_MODEL_NAME, "%统一入口，由渠道映射到上游模型"),
+        )
 
 
 def _trim_number(value: float) -> str:

@@ -73,7 +73,7 @@ def _quota_per_unit_lock_reason(db: Database) -> str:
     """
     checks = (
         ("已有用量日志", "SELECT 1 FROM logs LIMIT 1"),
-        ("已有员工订阅", "SELECT 1 FROM user_subscriptions LIMIT 1"),
+        ("已有成员订阅", "SELECT 1 FROM user_subscriptions LIMIT 1"),
         ("已有令牌用量", "SELECT 1 FROM tokens WHERE used_quota > 0 OR remain_quota != 0 LIMIT 1"),
         ("已有用户额度", "SELECT 1 FROM users WHERE used_quota > 0 OR quota != 0 LIMIT 1"),
     )

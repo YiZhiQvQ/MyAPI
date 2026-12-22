@@ -21,7 +21,7 @@ def _query(request: Request) -> Dict[str, Any]:
     # would otherwise raise OverflowError -> 500). Unknown/malformed values get a
     # clean 400; "all"/empty keep their existing meaning.
     for key, label in (
-        ("employee_id", "员工筛选参数"),
+        ("employee_id", "成员筛选参数"),
         ("token_id", "令牌筛选参数"),
         ("channel_id", "渠道筛选参数"),
     ):
@@ -76,7 +76,7 @@ def employee_usage(
     request: Request,
     admin: Dict[str, Any] = Depends(get_current_admin),
 ) -> Dict[str, Any]:
-    employee_id = parse_id(employee_id, "员工 ID")
+    employee_id = parse_id(employee_id, "成员 ID")
     db: Database = request.app.state.db
     return _run(analytics.get_employee_usage, db, employee_id, _query(request))
 

@@ -263,7 +263,7 @@ function routingPanelHtml() {
           <input id="set-auto-ban-cooldown" name="auto_ban_cooldown_sec" data-field="auto_ban_cooldown_sec" class="input" type="number" inputmode="numeric" min="0" max="86400" step="1">
           <span class="suffix">秒</span>
         </div>
-        <p class="field-hint">0–86400 秒；冷却结束后自动尝试恢复；也可在渠道页手动「解除熔断」立即恢复</p>
+        <p class="field-hint">0–86400 秒；冷却结束后自动尝试恢复；也可在渠道管理页手动「解除熔断」立即恢复</p>
         <p class="field-error" data-error-for="auto_ban_cooldown_sec" role="alert"></p>
       </div>
     </div>
@@ -274,7 +274,7 @@ function budgetPanelHtml() {
   return `<section class="adm-panel" id="adm-budget-panel" aria-labelledby="adm-budget-title">
     <div class="adm-panel-head">
       <span class="adm-panel-ico is-mint" aria-hidden="true">${icon('wallet', 18)}</span>
-      <div class="adm-panel-headmain"><h2 class="adm-panel-title" id="adm-budget-title">默认日预算</h2><p class="adm-panel-sub">新建员工时自动创建的默认每日预算；不会追溯修改已有员工与令牌的当前预算</p></div>
+      <div class="adm-panel-headmain"><h2 class="adm-panel-title" id="adm-budget-title">默认日预算</h2><p class="adm-panel-sub">新建成员时自动创建的默认每日预算；不会追溯修改已有成员与令牌的当前预算</p></div>
     </div>
     <div class="adm-form-grid">
       <div class="field">
@@ -283,7 +283,7 @@ function budgetPanelHtml() {
           <span class="affix">¥</span>
           <input id="set-default-budget" name="default_daily_budget" data-field="default_daily_budget" class="input" type="number" inputmode="decimal" min="0" max="1000000000" step="0.01">
         </div>
-        <p class="field-hint">仅影响之后新建的员工及默认计划；设为 0 时不分配预算（调用会被预算策略拦截）</p>
+        <p class="field-hint">仅影响之后新建的成员及默认计划；设为 0 时不分配预算（调用会被预算策略拦截）</p>
         <p class="field-error" data-error-for="default_daily_budget" role="alert"></p>
       </div>
       <div class="field">

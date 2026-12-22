@@ -207,8 +207,8 @@ function shellHtml() {
         <input type="date" id="adm-log-end" class="input" aria-label="结束日期" max="9999-12-31">
       </div>
       <label class="adm-filter">
-        <span class="adm-filter-label">员工</span>
-        <select id="adm-log-employee" class="select" aria-label="按员工筛选"><option value="">全部员工</option></select>
+        <span class="adm-filter-label">成员</span>
+        <select id="adm-log-employee" class="select" aria-label="按成员筛选"><option value="">全部成员</option></select>
       </label>
       <label class="adm-filter">
         <span class="adm-filter-label">渠道</span>
@@ -228,7 +228,7 @@ function shellHtml() {
       </label>
       <div class="search-field adm-search-grow">
         ${icon('search', 16)}
-        <input id="adm-log-q" class="input" type="search" placeholder="搜索员工、请求 ID、模型、渠道或错误…" aria-label="搜索用量明细" autocomplete="off" maxlength="120" spellcheck="false">
+        <input id="adm-log-q" class="input" type="search" placeholder="搜索成员、请求 ID、模型、渠道或错误…" aria-label="搜索用量明细" autocomplete="off" maxlength="120" spellcheck="false">
         <button type="button" class="search-clear" data-action="clear-q" aria-label="清除搜索" title="清除搜索" hidden>${icon('close', 13)}</button>
       </div>
       <div class="adm-toolbar-btns">
@@ -329,10 +329,10 @@ function syncFilterOptions() {
   if (empSel) {
     const list = Array.isArray(meta.employees) ? meta.employees.slice() : [];
     if (f.employee_id && !list.some((e) => String(e.id) === String(f.employee_id))) {
-      list.push({ id: f.employee_id, username: `#${f.employee_id}`, display_name: `员工 #${f.employee_id}` });
+      list.push({ id: f.employee_id, username: `#${f.employee_id}`, display_name: `成员 #${f.employee_id}` });
     }
-    empSel.innerHTML = `<option value="">全部员工</option>${list.map((e) => {
-      const name = e.display_name || e.username || `员工 #${e.id}`;
+    empSel.innerHTML = `<option value="">全部成员</option>${list.map((e) => {
+      const name = e.display_name || e.username || `成员 #${e.id}`;
       const uname = e.username || '';
       const label = uname && uname !== name ? `${name}（@${uname}）` : name;
       return `<option value="${esc(String(e.id))}">${esc(label)}</option>`;
@@ -461,7 +461,7 @@ function paginationHtml() {
 function logRowHtml(item) {
   const id = Number(item.id);
   const ok = Number(item.status) === 1;
-  const empName = item.employee_name || item.employee_username || '未知员工';
+  const empName = item.employee_name || item.employee_username || '未知成员';
   const tokens = totalTokens(item);
   const reqId = String(item.request_id || '');
   const errMsg = String(item.error_message || '');
@@ -553,7 +553,7 @@ function renderList() {
         <thead>
           <tr>
             <th scope="col">时间</th>
-            <th scope="col">员工</th>
+            <th scope="col">成员</th>
             <th scope="col">模型 / 渠道</th>
             <th scope="col">Tokens</th>
             <th scope="col">消费</th>
@@ -635,7 +635,7 @@ function openLogDetail(item) {
     <div class="adm-detail-grid">
       ${detailItem('时间', esc(formatDateTime(item.created_at, { seconds: true })))}
       ${detailItem('计费时段', esc(item.tier || '—'))}
-      ${detailItem('员工', `${esc(item.employee_name || '未知员工')} <span class="muted">@${esc(item.employee_username || '—')}</span>${item.employee_id !== null && item.employee_id !== undefined ? ` <span class="muted">#${esc(item.employee_id)}</span>` : ''}`)}
+      ${detailItem('成员', `${esc(item.employee_name || '未知成员')} <span class="muted">@${esc(item.employee_username || '—')}</span>${item.employee_id !== null && item.employee_id !== undefined ? ` <span class="muted">#${esc(item.employee_id)}</span>` : ''}`)}
       ${detailItem('API Key / 令牌', `${esc(item.token_name || '—')}${item.token_id !== null && item.token_id !== undefined ? ` <span class="muted">#${esc(item.token_id)}</span>` : ''}`)}
       ${detailItem('模型', `<span class="mono">${esc((item.model_name || '—') + (item.model_deleted ? '（已删除）' : ''))}</span>`)}
       ${detailItem('上游模型', `<span class="mono">${esc(item.upstream_model || '—')}</span>`)}

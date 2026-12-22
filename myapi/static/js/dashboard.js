@@ -1,5 +1,5 @@
 /* ==========================================================================
- * MyAPI · dashboard.js — 用量总览（员工用量监控看板）
+ * MyAPI · dashboard.js — 用量总览（成员用量监控看板）
  *
  *  export async function render(container, ctx)
  *  export function destroy()
@@ -51,15 +51,15 @@ const METRIC_OPTIONS = [
   ['tokens', 'Tokens'],
 ];
 const DIMENSION_OPTIONS = [
-  ['employee', '员工'],
+  ['employee', '成员'],
   ['channel', '渠道'],
   ['model', '模型'],
 ];
 const METRIC_TITLE = { spend: '消费趋势', calls: '调用趋势', tokens: 'Tokens 趋势' };
-const DIM_LABEL = { employee: '员工', channel: '渠道', model: '模型' };
+const DIM_LABEL = { employee: '成员', channel: '渠道', model: '模型' };
 const PRESET_LABELS = { today: '今日', yesterday: '昨日', '7d': '近 7 天', '14d': '近 14 天', '30d': '近 30 天', month: '本月', custom: '自定义' };
 const STATUS_LABELS = { all: '全部', attention: '需关注', normal: '正常', inactive: '未活跃' };
-const FILTER_LABELS = { range: '时间维度', employee: '员工', token: 'API Key' };
+const FILTER_LABELS = { range: '时间维度', employee: '成员', token: 'API Key' };
 
 /* --------------------------------------------------------------------------
  * Module state (dashboard + standalone drawer)
@@ -282,8 +282,8 @@ function findEmployee(id) {
   return fromFilters || null;
 }
 function employeeName(emp) {
-  if (!emp) return '未命名员工';
-  return String(emp.display_name || emp.name || emp.username || `员工 #${emp.id}`);
+  if (!emp) return '未命名成员';
+  return String(emp.display_name || emp.name || emp.username || `成员 #${emp.id}`);
 }
 function employeeCategory(emp) {
   if (emp.budget_status === 'warning' || emp.budget_status === 'over') return 'attention';
@@ -323,7 +323,7 @@ function layoutHTML() {
     <div class="dash-toolbar">
       <div class="filter-bar" id="filter-bar" role="group" aria-label="筛选条件">
         ${filterPillHTML('range', '时间维度', '近 30 天')}
-        ${filterPillHTML('employee', '员工', '全部')}
+        ${filterPillHTML('employee', '成员', '全部')}
         ${filterPillHTML('token', 'API Key', '全部')}
         <button type="button" class="filter-reset" id="filter-reset" data-action="reset-filters" hidden>${icon('rotate', 13)}<span>重置</span></button>
       </div>
@@ -486,7 +486,7 @@ function attentionHTML(items, summary) {
       const attrs = isEmployee
         ? `data-attn-type="employee" data-employee-id="${escapeHtml(String(item.employee_id))}"`
         : `data-attn-type="channel" data-channel-id="${escapeHtml(String(item.channel_id))}"`;
-      return `<button type="button" class="attention-item is-${severity}" ${attrs} title="${escapeHtml(isEmployee ? '查看员工用量详情' : '前往渠道管理')}">${inner}</button>`;
+      return `<button type="button" class="attention-item is-${severity}" ${attrs} title="${escapeHtml(isEmployee ? '查看成员用量详情' : '前往渠道管理')}">${inner}</button>`;
     }
     return `<div class="attention-item is-${severity}">${inner}</div>`;
   }).join('');
@@ -518,7 +518,7 @@ function chartCardHTML() {
           <h2 class="chart-title" id="chart-title">消费趋势</h2>
           <span class="chart-total" title="当前筛选与指标下的合计"><span class="chart-total-label">合计</span><span class="chart-total-value" id="chart-total">—</span></span>
         </div>
-        <p class="chart-sub" id="chart-sub">按员工堆叠 · 近 30 天</p>
+        <p class="chart-sub" id="chart-sub">按成员堆叠 · 近 30 天</p>
       </div>
       <div class="chart-controls">
         ${segHTML('metric-seg', '指标', METRIC_OPTIONS, 'metric', state.metric)}
@@ -552,10 +552,10 @@ function chartEmptyHTML() {
   const active = isFilterActive();
   const desc = hourly
     ? (active
-      ? '当前按小时统计；请调整时间范围或员工筛选，或清除当前筛选条件'
+      ? '当前按小时统计；请调整时间范围或成员筛选，或清除当前筛选条件'
       : '所选单日按小时统计，当前筛选下暂无该指标的记录，可刷新数据或切换指标查看')
     : (active
-      ? '请调整时间范围或员工筛选，或清除当前筛选条件'
+      ? '请调整时间范围或成员筛选，或清除当前筛选条件'
       : '当前时间范围内暂无该指标的记录，可刷新数据或切换指标查看');
   return `<div class="chart-empty-inner">
     <span class="chart-empty-icon" aria-hidden="true">${icon('overview', 22)}</span>
@@ -629,7 +629,7 @@ function updateChart({ animate = true } = {}) {
   if (titleEl) titleEl.textContent = METRIC_TITLE[state.metric] || '用量趋势';
   if (totalEl) totalEl.textContent = formatMetricValue(sumTrendTotal(trend, state.metric), state.metric);
   const hourly = isHourlyMode();
-  if (subEl) subEl.textContent = `按${DIM_LABEL[state.dimension] || '员工'}堆叠 · ${rangeLabel()}${hourly ? ' · 按小时' : ''}`;
+  if (subEl) subEl.textContent = `按${DIM_LABEL[state.dimension] || '成员'}堆叠 · ${rangeLabel()}${hourly ? ' · 按小时' : ''}`;
   if (hintEl) {
     hintEl.hidden = !hasData;
     const hintText = hintEl.querySelector('span');
@@ -698,25 +698,25 @@ function employeesCardHTML() {
     <div class="emp-head">
       <div class="emp-head-main">
         <div class="emp-title-row">
-          <h2 class="section-title" id="emp-title">员工用量</h2>
+          <h2 class="section-title" id="emp-title">成员用量</h2>
           <span class="emp-range-chip">${escapeHtml(rangeLabel())}</span>
         </div>
         <p class="section-sub">按周期消费排序；今日预算独立实时统计</p>
       </div>
       <div class="emp-tools">
         <div class="search-field emp-search">
-          <label class="sr-only" for="emp-search">搜索员工（姓名、用户名或 API Key）</label>
+          <label class="sr-only" for="emp-search">搜索成员（姓名、用户名或 API Key）</label>
           ${icon('search', 15)}
           <input type="search" class="input" id="emp-search" placeholder="搜索姓名、用户名或 API Key" autocomplete="off" spellcheck="false" value="${escapeHtml(state.search)}">
           <button type="button" class="search-clear" data-action="clear-search" aria-label="清空搜索" title="清空搜索" ${state.search ? '' : 'hidden'}>${icon('close', 13)}</button>
         </div>
-        <button type="button" class="filter-pill filter-pill-sm${state.statusFilter !== 'all' ? ' is-set' : ''}" id="status-pill" data-filter="status" aria-haspopup="dialog" aria-expanded="false" title="按状态筛选员工">
+        <button type="button" class="filter-pill filter-pill-sm${state.statusFilter !== 'all' ? ' is-set' : ''}" id="status-pill" data-filter="status" aria-haspopup="dialog" aria-expanded="false" title="按状态筛选成员">
           <span class="filter-pill-label">状态</span>
           <span class="filter-pill-divider" aria-hidden="true"></span>
           <span class="filter-pill-value">${escapeHtml(STATUS_LABELS[state.statusFilter] || '全部')}</span>
           ${icon('chevron-down', 14)}
         </button>
-        <a class="btn-link emp-all-link" href="#/employees">查看全部员工 ${icon('arrow-right', 14)}</a>
+        <a class="btn-link emp-all-link" href="#/employees">查看全部成员 ${icon('arrow-right', 14)}</a>
       </div>
     </div>
     <div class="emp-table-wrap" id="emp-table-wrap"></div>
@@ -727,7 +727,7 @@ function employeesCardHTML() {
 function budgetCell(emp) {
   const status = emp.budget_status || 'normal';
   if (emp.deleted) {
-    return `<div class="budget-cell is-muted" title="员工已删除，历史用量记录仍保留"><div class="budget-line"><span class="budget-used">—</span><span class="budget-total">已删除</span></div><div class="budget-note">历史记录保留</div></div>`;
+    return `<div class="budget-cell is-muted" title="成员已删除，历史用量记录仍保留"><div class="budget-line"><span class="budget-used">—</span><span class="budget-total">已删除</span></div><div class="budget-note">历史记录保留</div></div>`;
   }
   const meta = budgetStatusMeta(status);
   if (status === 'disabled') {
@@ -827,10 +827,10 @@ function empRowHTML(emp, totalSpend) {
 
 function empTableHTML(rows, totalSpend) {
   return `<div class="emp-table-scroll">
-    <table class="emp-table" aria-label="员工用量列表">
+    <table class="emp-table" aria-label="成员用量列表">
       <thead>
         <tr>
-          <th class="col-emp" scope="col">员工</th>
+          <th class="col-emp" scope="col">成员</th>
           <th class="col-budget" scope="col">今日预算</th>
           <th class="col-spend" scope="col">周期消费</th>
           <th class="col-calls" scope="col">调用次数</th>
@@ -918,8 +918,8 @@ function employeesEmptyHTML(allCount, filteredCount) {
     const active = isFilterActive();
     return `<div class="state is-compact emp-empty">
       <span class="state-icon" aria-hidden="true">${icon('users', 20)}</span>
-      <div class="state-title">${active ? '当前筛选条件下没有员工' : '暂无员工数据'}</div>
-      <p class="state-desc">${active ? '可调整员工或时间范围后重新查看' : '暂无可展示的员工，或所选时间范围内尚无数据'}</p>
+      <div class="state-title">${active ? '当前筛选条件下没有成员' : '暂无成员数据'}</div>
+      <p class="state-desc">${active ? '可调整成员或时间范围后重新查看' : '暂无可展示的成员，或所选时间范围内尚无数据'}</p>
       <div class="state-actions">${active
         ? `<button type="button" class="btn btn-outline btn-sm" data-action="clear-filters">${icon('rotate', 14)}清除筛选</button>`
         : `<button type="button" class="btn btn-outline btn-sm" data-action="refresh">${icon('refresh', 14)}刷新数据</button>`}</div>
@@ -927,11 +927,11 @@ function employeesEmptyHTML(allCount, filteredCount) {
   }
   const q = state.search.trim();
   const desc = q
-    ? `未找到与“${escapeHtml(q)}”匹配的员工；请尝试其他姓名、用户名或 API Key`
-    : `当前“${escapeHtml(STATUS_LABELS[state.statusFilter] || '')}”状态下没有员工；请切换状态或清除筛选`;
+    ? `未找到与“${escapeHtml(q)}”匹配的成员；请尝试其他姓名、用户名或 API Key`
+    : `当前“${escapeHtml(STATUS_LABELS[state.statusFilter] || '')}”状态下没有成员；请切换状态或清除筛选`;
   return `<div class="state is-compact emp-empty">
     <span class="state-icon" aria-hidden="true">${icon('search', 20)}</span>
-    <div class="state-title">没有找到匹配的员工</div>
+    <div class="state-title">没有找到匹配的成员</div>
     <p class="state-desc">${desc}</p>
     <div class="state-actions"><button type="button" class="btn btn-outline btn-sm" data-action="clear-table-filters">清除搜索与筛选</button></div>
   </div>`;
@@ -968,10 +968,10 @@ function renderEmployeesTable() {
   const tableFilter = !!state.search.trim() || state.statusFilter !== 'all';
   const countText = tableFilter
     ? `显示 <b>${shown.length}</b> / 筛选出 ${filtered.length} 位（共 ${all.length} 位）`
-    : `显示 <b>${shown.length}</b> / ${all.length} 位员工`;
+    : `显示 <b>${shown.length}</b> / ${all.length} 位成员`;
   const actions = [];
   if (filtered.length > 8) {
-    actions.push(`<button type="button" class="btn-link" data-action="toggle-show-all">${state.showAll ? '收起，仅显示前 8 位' : `查看全部 ${filtered.length} 位员工`} ${icon(state.showAll ? 'chevron-up' : 'arrow-right', 14)}</button>`);
+    actions.push(`<button type="button" class="btn-link" data-action="toggle-show-all">${state.showAll ? '收起，仅显示前 8 位' : `查看全部 ${filtered.length} 位成员`} ${icon(state.showAll ? 'chevron-up' : 'arrow-right', 14)}</button>`);
   }
   if (tableFilter) {
     actions.push('<button type="button" class="btn-link is-muted" data-action="clear-table-filters">清除搜索与筛选</button>');
@@ -1291,9 +1291,9 @@ function fitKpiNumbers() {
 function employeeLabel() {
   const filters = (state.data && state.data.filters) || {};
   const hit = (filters.employees || []).find((e) => Number(e.id) === Number(state.employeeId));
-  if (hit) return hit.display_name || hit.username || `员工 #${state.employeeId}`;
+  if (hit) return hit.display_name || hit.username || `成员 #${state.employeeId}`;
   const emp = findEmployee(state.employeeId);
-  return emp ? employeeName(emp) : `员工 #${state.employeeId}`;
+  return emp ? employeeName(emp) : `成员 #${state.employeeId}`;
 }
 function tokenLabel() {
   const tokens = (state.data && state.data.filters && state.data.filters.tokens) || [];
@@ -1573,9 +1573,9 @@ function openEmployeePopover(trigger) {
   if (!state.data) return;
   const filters = state.data.filters || {};
   const emps = filters.employees || [];
-  const options = [popOptionHTML({ value: '', label: '全部员工', note: `${emps.length} 位`, selected: state.employeeId == null, iconName: 'users' })];
+  const options = [popOptionHTML({ value: '', label: '全部成员', note: `${emps.length} 位`, selected: state.employeeId == null, iconName: 'users' })];
   emps.forEach((emp) => {
-    const name = emp.display_name || emp.username || `员工 #${emp.id}`;
+    const name = emp.display_name || emp.username || `成员 #${emp.id}`;
     options.push(popOptionHTML({
       value: String(emp.id),
       label: name,
@@ -1584,11 +1584,11 @@ function openEmployeePopover(trigger) {
       avatar: renderAvatar(name, { size: 26 }),
     }));
   });
-  if (!emps.length) options.push('<div class="pop-empty">暂无员工</div>');
+  if (!emps.length) options.push('<div class="pop-empty">暂无成员</div>');
   showPopover({
     kind: 'employee',
     trigger,
-    html: `<div class="popover-head"><span class="popover-title">员工</span><span class="popover-hint">${emps.length} 位可选</span></div><div class="pop-options" role="listbox" aria-label="员工">${options.join('')}</div>`,
+    html: `<div class="popover-head"><span class="popover-title">成员</span><span class="popover-hint">${emps.length} 位可选</span></div><div class="pop-options" role="listbox" aria-label="成员">${options.join('')}</div>`,
     onMount(pop, close) {
       pop.querySelectorAll('.pop-option').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1618,7 +1618,7 @@ function openTokenPopover(trigger) {
   if (state.employeeId != null) {
     tokens = tokens.filter((t) => Number(t.user_id) === Number(state.employeeId));
   }
-  const scopeHint = state.employeeId != null ? '仅显示该员工的 API Key' : `${tokens.length} 个可用`;
+  const scopeHint = state.employeeId != null ? '仅显示该成员的 API Key' : `${tokens.length} 个可用`;
   const options = [popOptionHTML({ value: '', label: '全部 API Key', note: scopeHint, selected: state.tokenId == null, iconName: 'key' })];
   tokens.forEach((tk) => {
     const note = `${tk.masked_key || ''}${tk.employee_name ? ' · ' + tk.employee_name : ''}`;
@@ -1630,7 +1630,7 @@ function openTokenPopover(trigger) {
       selected: state.tokenId != null && Number(state.tokenId) === Number(tk.id),
     }));
   });
-  if (!tokens.length) options.push(`<div class="pop-empty">${state.employeeId != null ? '该员工暂无 API Key' : '暂无 API Key'}</div>`);
+  if (!tokens.length) options.push(`<div class="pop-empty">${state.employeeId != null ? '该成员暂无 API Key' : '暂无 API Key'}</div>`);
   showPopover({
     kind: 'token',
     trigger,
@@ -1663,13 +1663,13 @@ function openStatusPopover(trigger) {
   const options = ['all', 'attention', 'normal', 'inactive'].map((key) => popOptionHTML({
     value: key,
     label: STATUS_LABELS[key],
-    note: `${counts[key]} 位员工`,
+    note: `${counts[key]} 位成员`,
     selected: state.statusFilter === key,
   })).join('');
   showPopover({
     kind: 'status',
     trigger,
-    html: `<div class="popover-head"><span class="popover-title">员工状态</span><span class="popover-hint">${all.length} 位</span></div><div class="pop-options" role="listbox" aria-label="员工状态">${options}</div>`,
+    html: `<div class="popover-head"><span class="popover-title">成员状态</span><span class="popover-hint">${all.length} 位</span></div><div class="pop-options" role="listbox" aria-label="成员状态">${options}</div>`,
     onMount(pop, close) {
       pop.querySelectorAll('.pop-option').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -2114,7 +2114,7 @@ function onDrawerRouteChange() {
 }
 
 function drawerSkeletonHTML() {
-  return `<div class="drawer-skeleton" aria-busy="true" aria-label="正在加载员工用量">
+  return `<div class="drawer-skeleton" aria-busy="true" aria-label="正在加载成员用量">
     <div class="skeleton" style="height:150px;border-radius:18px"></div>
     <div class="drawer-sk-metrics">
       <div class="skeleton" style="height:82px;border-radius:16px"></div>
@@ -2125,7 +2125,7 @@ function drawerSkeletonHTML() {
     <div class="skeleton" style="height:214px;border-radius:18px"></div>
     <div class="skeleton" style="height:200px;border-radius:18px"></div>
     <div class="skeleton" style="height:226px;border-radius:18px"></div>
-    <span class="sr-only">正在加载员工用量…</span>
+    <span class="sr-only">正在加载成员用量…</span>
   </div>`;
 }
 
@@ -2147,8 +2147,8 @@ function drawerHeaderHTML(emp) {
       </div>
     </div>
     <div class="drawer-head-actions">
-      ${loaded ? `<button type="button" class="btn btn-outline btn-sm drawer-logs-btn" data-drawer-action="open-logs" aria-label="查看该员工的用量明细" title="查看该员工的用量明细">${icon('list', 15)}<span>查看明细</span></button>` : ''}
-      <button type="button" class="icon-btn sm bare drawer-close-btn" data-drawer-close aria-label="关闭员工详情" title="关闭（Esc）">${icon('close', 18)}</button>
+      ${loaded ? `<button type="button" class="btn btn-outline btn-sm drawer-logs-btn" data-drawer-action="open-logs" aria-label="查看该成员的用量明细" title="查看该成员的用量明细">${icon('list', 15)}<span>查看明细</span></button>` : ''}
+      <button type="button" class="icon-btn sm bare drawer-close-btn" data-drawer-close aria-label="关闭成员详情" title="关闭（Esc）">${icon('close', 18)}</button>
     </div>
   </div>`;
 }
@@ -2162,7 +2162,7 @@ function drawerBudgetHTML(emp) {
   const tone = emp.budget_status === 'over' ? 'danger' : emp.budget_status === 'warning' ? 'warning' : (emp.budget_status === 'normal' ? 'normal' : 'muted');
   const width = Math.max(0, Math.min(100, pct));
   let note = '';
-  if (emp.deleted) note = '员工已删除，历史用量记录保留';
+  if (emp.deleted) note = '成员已删除，历史用量记录保留';
   else if (emp.budget_status === 'over') note = `已超出 ${formatMoney(Math.max(0, spent - limit), 2)}，今日预算已用尽`;
   else if (emp.budget_status === 'warning') note = `剩余 ${formatMoney(Number(emp.remaining_today) || 0, 2)}，已达预警线`;
   else if (emp.budget_status === 'normal') note = `剩余 ${formatMoney(Number(emp.remaining_today) || 0, 2)}`;
@@ -2362,7 +2362,7 @@ function renderDrawer() {
     drawerState.chart = null;
   }
   const data = drawerState.data;
-  const emp = (data && data.employee) || drawerState.fallback || { display_name: '员工用量', username: '' };
+  const emp = (data && data.employee) || drawerState.fallback || { display_name: '成员用量', username: '' };
   head.innerHTML = drawerHeaderHTML(emp);
   if (drawerState.loading || (!data && !drawerState.error)) {
     body.innerHTML = drawerSkeletonHTML();
@@ -2372,7 +2372,7 @@ function renderDrawer() {
   if (drawerState.error) {
     body.innerHTML = `<div class="state is-error drawer-error" role="alert">
       <span class="state-icon" aria-hidden="true">${icon('alert', 22)}</span>
-      <div class="state-title">无法加载员工用量</div>
+      <div class="state-title">无法加载成员用量</div>
       <p class="state-desc">${escapeHtml(drawerState.error)}</p>
       <div class="state-actions">
         <button type="button" class="btn btn-primary btn-sm" data-drawer-action="retry">${icon('refresh', 15)}重试</button>
@@ -2431,7 +2431,7 @@ async function loadDrawerData(id) {
     const data = await api(`/api/admin/employees/${encodeURIComponent(id)}/usage`, { query, signal: ctrl.signal });
     if (seq !== drawerState.seq || !drawerState.open) return;
     if (!data || typeof data !== 'object' || !data.employee) {
-      throw new ApiError('服务返回了无法识别的员工数据', 502, 'bad_payload');
+      throw new ApiError('服务返回了无法识别的成员数据', 502, 'bad_payload');
     }
     drawerState.data = data;
     drawerState.loading = false;
@@ -2446,7 +2446,7 @@ async function loadDrawerData(id) {
     if (seq !== drawerState.seq || !drawerState.open) return;
     drawerState.loading = false;
     drawerState.data = null;
-    drawerState.error = error instanceof ApiError ? error.message : '加载员工用量时出现异常，请稍后重试';
+    drawerState.error = error instanceof ApiError ? error.message : '加载成员用量时出现异常，请稍后重试';
     renderDrawer();
   }
 }
@@ -2480,7 +2480,7 @@ export function openEmployeeDrawer(employeeId, opts = {}) {
   closePopover(false);
   detachDrawerListeners();
 
-  const fallback = opts.employee || findEmployee(id) || { id, display_name: `员工 #${id}`, username: '' };
+  const fallback = opts.employee || findEmployee(id) || { id, display_name: `成员 #${id}`, username: '' };
   const root = document.getElementById('drawer-root') || document.body;
   const layer = document.createElement('div');
   layer.className = 'drawer-layer';
@@ -2488,7 +2488,7 @@ export function openEmployeeDrawer(employeeId, opts = {}) {
     <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="emp-drawer-title" aria-describedby="emp-drawer-desc" tabindex="-1">
       <div class="drawer-head"></div>
       <div class="drawer-body"></div>
-      <span id="emp-drawer-desc" class="sr-only">员工用量详情，包含今日预算、周期指标、消费趋势、构成与最近调用</span>
+      <span id="emp-drawer-desc" class="sr-only">成员用量详情，包含今日预算、周期指标、消费趋势、构成与最近调用</span>
     </aside>`;
   root.appendChild(layer);
 
