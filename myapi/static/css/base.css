@@ -218,9 +218,9 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .brand-sub { margin-top: 3px; font-size: 10.5px; letter-spacing: 0.12em; color: var(--text-4); font-weight: 500; }
 
 .sidebar-nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 0 10px; }
-.nav-group + .nav-group { margin-top: 12px; }
+.nav-group + .nav-group { margin-top: 8px; }
 .nav-label {
-  padding: 12px 10px 6px;
+  padding: 8px 10px 2px;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.06em;
@@ -234,7 +234,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
   gap: 11px;
   height: 40px;
   padding: 0 10px;
-  margin: 3px 0;
+  margin: 2px 0;
   border-radius: 9px;
   color: var(--text-2);
   font-size: 14px;
@@ -264,6 +264,13 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .nav-link.is-active { background: var(--blue-active); color: var(--blue); font-weight: 500; }
 .nav-link.is-active .icon { color: var(--blue); }
 .nav-link-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Short desktop viewports (e.g. 1366×768): tighten rhythm slightly so all
+ * 11 items and the account footer remain visible without a nav scrollbar. */
+@media (max-height: 800px) and (min-width: 769px) {
+  .nav-label { padding: 6px 10px 1px; }
+  .nav-group + .nav-group { margin-top: 6px; }
+  .nav-link { height: 38px; margin: 1px 0; }
+}
 .nav-link-badge {
   margin-left: auto;
   min-width: 18px;

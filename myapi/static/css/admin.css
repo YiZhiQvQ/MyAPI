@@ -459,6 +459,7 @@
 .adm-mod-config-k .icon { color: var(--adm-text-3); }
 .adm-mod-config-v { color: var(--adm-text-2); overflow-wrap: anywhere; }
 .adm-mod-tip { margin-top: 8px; }
+.adm-mod-budget-note { margin-bottom: 12px; }
 .adm-inline-enable { margin-left: 2px; vertical-align: baseline; font-size: 12px; color: var(--adm-blue); }
 .adm-mod-switch { flex: none; display: flex; flex-direction: column; align-items: center; gap: 5px; padding-top: 2px; }
 .adm-mod-switch-label { font-size: 11px; color: var(--adm-text-3); white-space: nowrap; }

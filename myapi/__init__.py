@@ -1,3 +1,3 @@
 """MyAPI — a lean, employee-focused AI API gateway."""
 
-__version__ = "1.4.5"
+__version__ = "1.4.6"

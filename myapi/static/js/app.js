@@ -24,23 +24,25 @@ import { BRAND } from './brand.js';
  * Route table
  * ------------------------------------------------------------------------ */
 const ROUTES = [
-  { key: 'overview', label: '数据总览', icon: 'overview', group: 'monitor', file: './dashboard.js', admin: false },
-  { key: 'budgets', label: '预算管理', icon: 'wallet', group: 'monitor', file: './budgets.js', admin: true },
-  { key: 'employees', label: '成员管理', icon: 'users', group: 'monitor', file: './employees.js', admin: true },
-  { key: 'logs', label: '用量明细', icon: 'list', group: 'monitor', file: './logs.js', admin: true },
-  { key: 'tokens', label: '令牌管理', icon: 'key', group: 'config', file: './tokens.js', admin: true },
-  { key: 'models', label: '模型管理', icon: 'layers', group: 'config', file: './models.js', admin: true },
-  { key: 'channels', label: '渠道管理', icon: 'route', group: 'config', file: './channels.js', admin: true },
-  { key: 'mods', label: '规则中心', icon: 'shield', group: 'config', file: './mods.js', admin: true },
-  { key: 'settings', label: '系统设置', icon: 'settings', group: 'config', file: './settings.js', admin: true },
-  { key: 'upgrade', label: '系统升级', icon: 'refresh', group: 'config', file: './upgrade.js', admin: true },
-  { key: 'docs', label: '使用文档', icon: 'file-text', group: 'help', file: './docs.js', admin: true },
+  // Grouped by purpose: consumption/cost → people/access → routing → system/help.
+  { key: 'overview', label: '数据总览', icon: 'overview', group: 'usage', file: './dashboard.js', admin: false },
+  { key: 'logs', label: '用量明细', icon: 'list', group: 'usage', file: './logs.js', admin: true },
+  { key: 'budgets', label: '预算管理', icon: 'wallet', group: 'usage', file: './budgets.js', admin: true },
+  { key: 'employees', label: '成员管理', icon: 'users', group: 'people', file: './employees.js', admin: true },
+  { key: 'tokens', label: '令牌管理', icon: 'key', group: 'people', file: './tokens.js', admin: true },
+  { key: 'models', label: '模型管理', icon: 'layers', group: 'routing', file: './models.js', admin: true },
+  { key: 'channels', label: '渠道管理', icon: 'route', group: 'routing', file: './channels.js', admin: true },
+  { key: 'mods', label: '规则中心', icon: 'shield', group: 'routing', file: './mods.js', admin: true },
+  { key: 'settings', label: '系统设置', icon: 'settings', group: 'system', file: './settings.js', admin: true },
+  { key: 'upgrade', label: '系统升级', icon: 'refresh', group: 'system', file: './upgrade.js', admin: true },
+  { key: 'docs', label: '使用文档', icon: 'file-text', group: 'system', file: './docs.js', admin: true },
 ];
 const ROUTE_MAP = new Map(ROUTES.map((route) => [route.key, route]));
 const NAV_GROUPS = [
-  { key: 'monitor', label: '监控' },
-  { key: 'config', label: '配置' },
-  { key: 'help', label: '帮助' },
+  { key: 'usage', label: '用量与预算' },
+  { key: 'people', label: '成员与访问' },
+  { key: 'routing', label: '模型与渠道' },
+  { key: 'system', label: '系统与帮助' },
 ];
 
 // Brand/version come from <meta name="myapi-*"> rendered by myapi/branding.py.

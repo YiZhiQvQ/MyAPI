@@ -382,6 +382,10 @@ function shellHtml() {
         <button type="button" class="btn btn-primary" data-action="add-rule">${icon('plus', 16)}<span>新建规则</span></button>
       </div>
     </header>
+    <div class="adm-notice is-info adm-mod-budget-note" role="note">
+      ${icon('info', 15)}
+      <div><b>预算与规则中心</b>：成员 5 小时 / 1 个月预算、全站总预算以及成员 1 天预算的<strong>硬性拦截</strong>，由「预算管理」在每次请求时实时执行（超限返回 429），<strong>不依赖本页规则</strong>。本页「每日预算封顶（按成员预算）」只在成员 1 天预算用尽后自动停用其令牌；「每日订阅重置」负责旧订阅周期归零、令牌恢复与没有新预算规则时的回退；「MiniMax 周额度降级」负责渠道优先级。停用预算类内置规则不会放开 1 天预算，但会失去令牌的自动停用 / 次日恢复。</div>
+    </div>
     <section class="adm-stats" id="adm-mod-stats" aria-label="规则引擎概览"></section>
     <div id="adm-mod-alert"></div>
     <div id="adm-mod-list" aria-live="polite"></div>
@@ -516,7 +520,7 @@ function budgetYuanLabel(value) {
 }
 
 // Text shared by the date-cap rule card and the builtin edit modal, e.g.
-// "按成员每日预算执行 · 26 人（¥50 × 25，¥10 × 1）".  The overview is a
+// "按成员 1 天预算执行 · 26 人（¥50 × 25，¥10 × 1）".  The overview is a
 // read-only snapshot from GET /api/admin/mods meta.daily_budget_overview.
 function dailyBudgetOverviewText() {
   const ov = dailyBudgetOverview();
@@ -525,8 +529,8 @@ function dailyBudgetOverviewText() {
   if (!employees) {
     const def = Number(ov.default_budget);
     return Number.isFinite(def)
-      ? `按成员每日预算执行 · 暂无有效日预算成员（默认 ${budgetYuanLabel(def)}）`
-      : '按成员每日预算执行 · 暂无有效日预算成员';
+      ? `按成员 1 天预算执行 · 暂无有效日预算成员（默认 ${budgetYuanLabel(def)}）`
+      : '按成员 1 天预算执行 · 暂无有效日预算成员';
   }
   let parts = [];
   const counts = ov.counts_by_budget && typeof ov.counts_by_budget === 'object' && !Array.isArray(ov.counts_by_budget)
@@ -546,7 +550,7 @@ function dailyBudgetOverviewText() {
     }
     parts = Array.from(tally.entries()).map(([k, n]) => `${budgetYuanLabel(k)} × ${formatNumber(n)}`);
   }
-  return `按成员每日预算执行 · ${formatNumber(employees)} 人${parts.length ? `（${parts.join('，')}）` : ''}`;
+  return `按成员 1 天预算执行 · ${formatNumber(employees)} 人${parts.length ? `（${parts.join('，')}）` : ''}`;
 }
 
 function configSummary(mod) {
@@ -554,7 +558,7 @@ function configSummary(mod) {
   const type = String(mod.builtin_key || '');
   const qpu = state.quotaPerUnit || 1000000;
   if (type === 'daily_cap') {
-    return dailyBudgetOverviewText() || '按成员每日预算执行（预算来源：成员管理 → 每日预算）';
+    return dailyBudgetOverviewText() || '按成员 1 天预算执行（预算来源：预算管理 → 成员预算「1 天」规则）';
   }
   if (type === 'minimax_priority') {
     const parts = [];
@@ -984,7 +988,7 @@ function builtinInfo(mod) {
   const qpu = state.quotaPerUnit || 1000000;
   if (key === 'subscription_reset') {
     return {
-      hint: '按照订阅周期（daily / weekly / monthly）自动把到期订阅的用量归零，并按成员每日预算恢复被自动停用的令牌（预算内恢复、预算用尽保持；管理员/无有效日预算的遗留停用恢复）；无需额外配置项，建议保持 config 为 {}',
+      hint: '按照订阅周期（daily / weekly / monthly）自动把旧订阅的用量归零，并按成员 1 天预算恢复被自动停用的令牌（预算内恢复、预算用尽保持；管理员/无有效日预算的遗留停用恢复）。它同时服务旧订阅回退与每日封顶的令牌恢复，不负责 5 小时 / 1 个月 / 全站预算的拦截；无需额外配置项，建议保持 config 为 {}',
       items: ['config：建议保持 {}', 'schedule_every：检查频率（秒），最短 5 秒；实际重置按订阅周期边界幂等执行'],
     };
   }
@@ -992,12 +996,12 @@ function builtinInfo(mod) {
     const overviewText = dailyBudgetOverviewText();
     const qpuText = `当前 1 元 = ${formatNumber(qpu)} quota`;
     return {
-      hint: '按成员当前 active 日订阅的每日预算执行：对每个启用令牌统计所属成员有效当日消费（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该成员每日预算即停用其全部启用令牌并标记 auto_disabled=1；次日由「每日订阅重置」规则恢复',
+      hint: '按成员当前 active 日订阅（与预算管理「1 天」规则同步）的 1 天预算执行：对每个启用令牌统计所属成员有效当日消费（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该成员 1 天预算即停用其全部启用令牌并标记 auto_disabled=1；次日由「每日订阅重置」规则恢复。它只负责令牌自动停用，5 小时 / 1 个月 / 全站预算由请求闸门实时拦截',
       items: [
-        `预算来源：成员管理 → 每日预算（默认 ¥50，可逐人修改）；${qpuText}。改预算后下一次请求即生效，规则在 60 秒内按新预算执行`,
-        overviewText ? `当前成员预算：${overviewText.replace(/^按成员每日预算执行 · /, '')}` : '当前成员预算：暂无有效日预算成员',
+        `预算来源：预算管理 → 成员预算的「1 天」规则（默认 ¥50，可逐人修改；无成员规则时沿用旧日订阅）；${qpuText}。改预算后下一次请求即生效，规则在 60 秒内按新预算执行`,
+        overviewText ? `当前成员 1 天预算：${overviewText.replace(/^按成员 1 天预算执行 · /, '')}` : '当前成员 1 天预算：暂无有效日预算成员',
         '管理员账号（role ≥ 100）豁免；无 active 订阅、每日预算 ≤ 0 的成员跳过；周/月/never 订阅由 relay 按周期预算负责，不能拿月预算当日预算',
-        'config：无需配置，可保持 {"mode": "employee_daily_budget"} 或留空 {}；旧 threshold_quota 已废弃，填写会被后端拒绝并提示到「成员管理」修改',
+        'config：无需配置，可保持 {"mode": "employee_daily_budget"} 或留空 {}；旧 threshold_quota 已废弃，填写会被后端拒绝并提示到「预算管理」调整成员 1 天预算',
         'schedule_every：检查频率（秒），最短 5 秒；默认 60 秒',
       ],
     };
@@ -1065,7 +1069,7 @@ function openBuiltinForm(mod) {
     </div>
     <div class="adm-form-section">
       <div class="adm-form-section-title">规则配置 config</div>
-      ${budgetText ? `<div class="adm-notice is-info">${icon('users', 16)}<div><b>当前成员每日预算</b>：${esc(budgetText.replace(/^按成员每日预算执行 · /, ''))}。预算在「成员管理」中逐人修改，规则自动按最新预算执行；此处无需填写阈值</div></div>` : ''}
+      ${budgetText ? `<div class="adm-notice is-info">${icon('users', 16)}<div><b>当前成员 1 天预算</b>：${esc(budgetText.replace(/^按成员 1 天预算执行 · /, ''))}。预算在「预算管理」中逐人修改（仅「1 天」预算触发自动停用；5 小时 / 1 个月 / 全站预算由请求闸门实时拦截），规则自动按最新预算执行；此处无需填写阈值</div></div>` : ''}
       <p class="field-hint">${esc(info.hint)}</p>
       <textarea id="mod-builtin-config" name="config" data-field="config" class="textarea adm-textarea-code" rows="9" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="内置规则 config JSON">${esc(configText)}</textarea>
       <p class="field-error" data-error-for="config" role="alert"></p>
