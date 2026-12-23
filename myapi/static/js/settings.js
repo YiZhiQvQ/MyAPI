@@ -1034,7 +1034,7 @@ async function onRouteGuard() {
   if (!alive || !state || !state.dirty || state.forceLeave) return true;
   const ok = await confirmDialog({
     title: '放弃未保存的修改？',
-    message: '系统设置中有尚未保存的修改，离开后这些修改将丢失。',
+    message: '系统设置中有未保存的修改，离开后将丢失',
     confirmText: '放弃并离开',
     cancelText: '留在本页',
     danger: true,

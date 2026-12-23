@@ -429,26 +429,26 @@ function extractDetail(payload) {
 }
 
 function uploadFallback(status) {
-  if (status === 400) return '发布包校验未通过，请确认上传的是官方 myapi-vX.Y.Z zip 发布包。';
-  if (status === 401) return '登录已过期，请重新登录后再上传。';
-  if (status === 403) return '当前账号没有执行升级的权限（需要管理员）。';
-  if (status === 404) return '后端尚未提供升级接口（HTTP 404），请确认后端版本。';
-  if (status === 409) return '当前已有升级任务排队或进行中，请等待完成后再上传。';
+  if (status === 400) return '发布包校验未通过，请确认使用官方 myapi-vX.Y.Z zip';
+  if (status === 401) return '登录已过期，请重新登录';
+  if (status === 403) return '需要管理员权限';
+  if (status === 404) return '后端未提供升级接口（HTTP 404）';
+  if (status === 409) return '已有升级任务排队或进行中，请等待完成';
   if (status === 413) return state && state.maxUploadMb
-    ? `发布包超过大小上限（最大 ${state.maxUploadMb} MB），请选择更小的发布包。`
-    : '发布包超过大小上限，请选择更小的发布包。';
-  if (status === 503) return '升级 worker 暂不可用，无法接受升级任务；请稍后重试或检查部署主机上的升级 worker。';
-  if (status === 429) return '操作过于频繁，请稍后再试。';
-  return '上传失败，请稍后重试。';
+    ? `发布包超过大小上限（最大 ${state.maxUploadMb} MB）`
+    : '发布包超过大小上限';
+  if (status === 503) return '升级 worker 不可用，请稍后重试或检查部署主机';
+  if (status === 429) return '操作过于频繁，请稍后重试';
+  return '上传失败，请稍后重试';
 }
 
 function validateFile(file) {
   const name = String(file && file.name ? file.name : '');
-  if (!file) return '请选择 .zip 发布包。';
-  if (!/\.zip$/i.test(name)) return '仅支持 .zip 格式的官方发布包，请重新选择。';
-  if (!(Number(file.size) > 0)) return '文件为空，请选择有效的发布包。';
+  if (!file) return '请选择 .zip 发布包';
+  if (!/\.zip$/i.test(name)) return '仅支持 .zip 发布包';
+  if (!(Number(file.size) > 0)) return '文件为空';
   if (state && state.maxUploadBytes && Number(file.size) > state.maxUploadBytes) {
-    return `发布包大小 ${formatBytes(file.size)} 超过上限 ${formatBytes(state.maxUploadBytes)}，请选择更小的发布包。`;
+    return `发布包大小 ${formatBytes(file.size)} 超过上限 ${formatBytes(state.maxUploadBytes)}`;
   }
   return '';
 }
@@ -508,8 +508,12 @@ function stepHtml(step) {
   const ico = meta.tone === 'running'
     ? '<span class="upg-spin upg-spin-sm" aria-hidden="true"></span>'
     : icon(meta.icon, 14);
-  const detail = s.detail !== undefined && s.detail !== null && String(s.detail).trim()
-    ? `<p class="upg-step-detail">${esc(String(s.detail))}</p>`
+  const detailText = s.detail !== undefined && s.detail !== null ? String(s.detail).trim() : '';
+  // Success/skipped details are collapsed so a 9-step history stays compact;
+  // running/failed/warning details open automatically for diagnosis.
+  const openAttr = meta.tone === 'success' || meta.tone === 'skipped' || meta.tone === 'pending' ? '' : ' open';
+  const detail = detailText
+    ? `<details class="upg-step-more"${openAttr}><summary>详情</summary><p class="upg-step-detail">${esc(detailText)}</p></details>`
     : '';
   const at = tsMs(s.at);
   return `<li class="upg-step is-${meta.tone}">
@@ -529,9 +533,9 @@ function stepsSectionHtml(rec, mode) {
   const steps = rec && Array.isArray(rec.steps) ? rec.steps : [];
   if (!steps.length) {
     let hint = '';
-    if (mode === 'pending') hint = '发布包已排队，worker 接单后会在此显示每一步的执行情况。';
-    else if (mode === 'active') hint = 'worker 尚未上报步骤详情，页面会自动刷新。';
-    else if (mode === 'terminal') hint = '本次升级未记录步骤详情。';
+    if (mode === 'pending') hint = '发布包已排队，worker 接单后显示执行步骤';
+    else if (mode === 'active') hint = '等待 worker 上报步骤详情';
+    else if (mode === 'terminal') hint = '本次升级未记录步骤详情';
     if (!hint) return '';
     return `<div class="upg-steps">
       <div class="upg-steps-head"><span class="upg-steps-title">执行步骤</span></div>
@@ -607,7 +611,7 @@ function recoveryHtml(rec) {
   return `<div class="upg-recovery">
     <div class="upg-recovery-title">${icon('database', 15)}<span>备份与日志位置</span></div>
     <ul class="upg-recovery-list">${entries.map((e) => `<li><span class="upg-recovery-label">${esc(e.label)}</span><code class="upg-code upg-recovery-path">${esc(e.value)}</code></li>`).join('')}</ul>
-    <p class="upg-recovery-hint">以上路径位于部署主机上的 ${esc(BRAND.name)} 安装目录；如需人工恢复，请先查看日志并保留现场，再按项目部署文档处理，切勿直接覆盖数据库。</p>
+    <p class="upg-recovery-hint">以上路径位于部署主机 ${esc(BRAND.name)} 安装目录；人工恢复前请查看日志并保留现场，参考项目部署文档</p>
   </div>`;
 }
 
@@ -618,7 +622,7 @@ function rollbackRowHtml(data) {
   const targetText = target ? versionLabel(target) : '升级前的版本';
   const busy = !!state.rollbackBusy;
   return `<div class="upg-rollback">
-    <div class="upg-rollback-info">${icon('info', 15)}<span>如需撤销本次升级，可将 ${esc(BRAND.name)} 回滚到 ${esc(targetText)}；仅回滚 ${esc(BRAND.name)} 应用与对应数据库备份，现有服务、数据与 <code class="upg-code">.env</code> 配置保留，回滚期间服务会短暂不可用。</span></div>
+    <div class="upg-rollback-info">${icon('info', 15)}<span>回滚将恢复升级前的应用与数据库备份，保留现有服务、数据与 <code class="upg-code">.env</code>；回滚期间服务短暂不可用</span></div>
     <button type="button" class="btn btn-danger upg-rollback-btn" data-action="rollback" ${busy ? 'disabled' : ''}>${busy ? '<span class="spinner sm" aria-hidden="true"></span><span>正在提交回滚…</span>' : `${icon('rotate', 15)}<span>回滚到上一版本</span>`}</button>
   </div>`;
 }
@@ -633,35 +637,32 @@ function skeletonHtml() {
       <span class="skeleton skeleton-text" style="width:72%;margin-top:5px"></span>
     </div>`;
   const step = '<span class="skeleton upg-skel-step"></span>';
+  const metaItem = '<span class="skeleton upg-skel-metaitem"></span>';
   return `<div class="upg-skeleton" role="status" aria-label="正在加载升级状态">
     <div class="upg-skel-overview adm-card" aria-hidden="true">${fact}${fact}${fact}</div>
-    <div class="upg-grid" aria-hidden="true">
-      <div class="upg-col-main">
-        <div class="adm-card upg-card">
-          <div class="upg-skel-head"><span class="skeleton skeleton-text" style="width:28%"></span><span class="skeleton skeleton-pill" style="width:92px;height:22px"></span></div>
-          <span class="skeleton" style="height:58px;border-radius:10px;margin-top:14px"></span>
-          <div class="upg-skel-steps">${step}${step}${step}</div>
-        </div>
-        <div class="adm-card upg-card">
-          <span class="skeleton skeleton-text" style="width:26%"></span>
-          <span class="skeleton" style="height:74px;border-radius:12px;margin-top:14px"></span>
-          <span class="skeleton" style="width:156px;height:40px;border-radius:9px;margin-top:12px"></span>
-        </div>
+    <div class="adm-card upg-card" aria-hidden="true">
+      <div class="upg-skel-head"><span class="skeleton skeleton-text" style="width:24%"></span><span class="skeleton skeleton-pill" style="width:92px;height:22px"></span></div>
+      <span class="skeleton" style="height:58px;border-radius:10px;margin-top:14px"></span>
+      <div class="upg-skel-meta">${metaItem}${metaItem}${metaItem}${metaItem}${metaItem}${metaItem}</div>
+      <div class="upg-skel-steps">${step}${step}${step}${step}${step}${step}</div>
+    </div>
+    <div class="upg-lower-grid" aria-hidden="true">
+      <div class="adm-card upg-card">
+        <span class="skeleton skeleton-text" style="width:26%"></span>
+        <span class="skeleton" style="height:74px;border-radius:12px;margin-top:14px"></span>
+        <span class="skeleton" style="width:156px;height:40px;border-radius:9px;margin-top:12px"></span>
       </div>
-      <aside class="upg-col-side" aria-hidden="true">
-        <div class="adm-panel upg-guide">
-          <span class="skeleton skeleton-text" style="width:36%"></span>
-          <span class="skeleton" style="height:48px;border-radius:9px;margin-top:8px"></span>
-          <span class="skeleton" style="height:48px;border-radius:9px;margin-top:4px"></span>
-          <span class="skeleton" style="height:48px;border-radius:9px;margin-top:4px"></span>
-          <span class="skeleton" style="height:48px;border-radius:9px;margin-top:4px"></span>
-        </div>
-      </aside>
+      <div class="adm-panel upg-guide">
+        <span class="skeleton skeleton-text" style="width:36%"></span>
+        <span class="skeleton" style="height:44px;border-radius:9px;margin-top:8px"></span>
+        <span class="skeleton" style="height:44px;border-radius:9px;margin-top:4px"></span>
+        <span class="skeleton" style="height:44px;border-radius:9px;margin-top:4px"></span>
+        <span class="skeleton" style="height:44px;border-radius:9px;margin-top:4px"></span>
+      </div>
     </div>
     <div class="adm-card upg-card" aria-hidden="true">
       <span class="skeleton skeleton-text" style="width:22%"></span>
       <span class="skeleton" style="height:34px;border-radius:8px;margin-top:12px"></span>
-      <span class="skeleton" style="height:34px;border-radius:8px;margin-top:8px"></span>
       <span class="skeleton" style="height:34px;border-radius:8px;margin-top:8px"></span>
     </div>
   </div>`;
@@ -672,16 +673,16 @@ function errorHtml(error) {
   const status = Number(err.status) || 0;
   const is404 = !!err.is404 || status === 404;
   let title = '升级状态加载失败';
-  let desc = err.message || '加载升级状态时出现问题，请稍后重试。';
+  let desc = err.message || '加载升级状态失败，请稍后重试';
   if (is404) {
     title = '后端尚未提供升级接口';
-    desc = `当前 ${BRAND.name} 后端尚未注册 /api/admin/upgrade 接口（HTTP 404），可能是后端版本较旧或升级模块未启用。请先更新后端部署，再点击“重新检测”。`;
+    desc = `后端尚未提供 /api/admin/upgrade 接口（HTTP 404），请确认后端版本后重新检测`;
   } else if (status === 403) {
     title = '无权访问升级接口';
-    desc = err.message || '当前账号没有访问升级接口的权限，请使用管理员账号登录。';
+    desc = err.message || '当前账号无权访问升级接口，请使用管理员账号';
   } else if (status === 0) {
     title = '无法连接升级服务';
-    desc = err.message || '网络连接失败，请检查网络或服务状态后重试。';
+    desc = err.message || '网络连接失败，请检查服务状态后重试';
   }
   return `<div class="adm-card upg-error-card">
     <div class="state is-error adm-empty upg-error" role="alert">
@@ -749,8 +750,8 @@ function noticeHtml(data) {
     <span class="upg-alert-ico" aria-hidden="true">${icon('alert', 20)}</span>
     <div class="upg-alert-main">
       <div class="upg-alert-title">当前部署不支持在线升级</div>
-              <p class="upg-alert-desc">部署主机未安装或未运行升级 worker，本部署不支持在线升级；请按项目部署文档更新镜像或代码后重启服务。</p>
-      <p class="upg-alert-hint">${esc(seenText)}。上传与回滚入口已禁用；待 worker 安装并启动后，点击右上角刷新按钮重新检测。</p>
+              <p class="upg-alert-desc">部署主机未安装或未运行升级 worker；请按部署文档更新镜像或代码后重启</p>
+      <p class="upg-alert-hint">${esc(seenText)}；上传与回滚已禁用，待 worker 就绪后刷新重试</p>
     </div>
   </div>`;
 }
@@ -761,25 +762,25 @@ function guideHtml() {
       <span class="adm-panel-ico is-blue" aria-hidden="true">${icon('shield', 18)}</span>
       <div class="adm-panel-headmain">
         <h2 class="adm-panel-title" id="upg-guide-title">升级说明</h2>
-                <p class="adm-panel-sub">只升级 ${esc(BRAND.name)} 应用；由部署主机上的升级 worker 在后台自动执行</p>
+                <p class="adm-panel-sub">仅升级应用；部署主机上的升级 worker 在后台执行</p>
       </div>
     </div>
     <ol class="upg-guide-list">
       <li>
         <span class="upg-guide-ico" aria-hidden="true">${icon('upload', 15)}</span>
-        <div><b>上传官方发布包</b><p>选择官方 <code class="upg-code">myapi-vX.Y.Z-zip</code> 发布包；仅接受 <code class="upg-code">.zip</code>，单包不超过 <span id="upg-guide-limit">服务端限制</span>。</p></div>
+        <div><b>上传官方发布包</b><p>仅接受官方 <code class="upg-code">myapi-vX.Y.Z-zip</code>，单包不超过 <span id="upg-guide-limit">服务端限制</span></p></div>
       </li>
       <li>
         <span class="upg-guide-ico" aria-hidden="true">${icon('layers', 15)}</span>
-                <div><b>仅升级 ${esc(BRAND.name)}</b><p>现有服务、数据库与数据目录、<code class="upg-code">.env</code> 配置均保留，不会被本次升级覆盖。</p></div>
+                <div><b>仅升级 ${esc(BRAND.name)}</b><p>保留现有服务、数据库、数据目录与 <code class="upg-code">.env</code> 配置</p></div>
       </li>
       <li>
         <span class="upg-guide-ico" aria-hidden="true">${icon('rotate', 15)}</span>
-        <div><b>自动校验与失败回滚</b><p>worker 依次校验发布包、备份、构建、冒烟测试并切换；任何一步失败会自动回滚到旧版本。</p></div>
+        <div><b>自动校验与失败回滚</b><p>依次校验、备份、构建、冒烟测试并切换；任一步失败自动回滚</p></div>
       </li>
       <li>
         <span class="upg-guide-ico" aria-hidden="true">${icon('clock', 15)}</span>
-        <div><b>升级期间服务短暂不可用</b><p>构建与切换阶段服务会短暂中断，请避开业务高峰，并保持本页面打开以查看进度。</p></div>
+        <div><b>升级期间服务短暂不可用</b><p>构建与切换阶段会中断服务，请避开业务高峰并保持页面打开</p></div>
       </li>
     </ol>
     <div class="upg-keep" aria-label="升级影响范围">
@@ -798,7 +799,7 @@ function uploadCardHtml() {
     <div class="upg-card-head">
       <div class="upg-card-headmain">
         <h2 class="adm-card-title" id="upg-upload-title">上传发布包</h2>
-                <p class="adm-card-sub">选择官方 zip 发布包并上传；上传成功后会立即排队，由部署主机上的升级 worker 执行校验与升级</p>
+                <p class="adm-card-sub">上传官方 zip 后立即排队，由升级 worker 自动执行</p>
       </div>
       <span class="badge badge-outline upg-limit-badge" id="upg-limit-badge">仅支持 .zip</span>
     </div>
@@ -815,7 +816,7 @@ function uploadCardHtml() {
     </div>
     <div class="upg-upload-progress" id="upg-upload-progress" hidden>
       <span class="upg-indeterminate" aria-hidden="true"></span>
-      <span class="upg-upload-progress-text">正在上传发布包，请保持页面打开…</span>
+      <span class="upg-upload-progress-text">正在上传发布包…</span>
     </div>
     <div class="upg-inline-msg" id="upg-upload-msg" role="alert" hidden></div>
   </section>`;
@@ -824,6 +825,11 @@ function uploadCardHtml() {
 /* --------------------------------------------------------------------------
  * Status card
  * ------------------------------------------------------------------------ */
+function successDetail(message) {
+  const text = String(message === null || message === undefined ? '' : message).trim();
+  return text ? text.replace(/^升级成功[：:]\s*/, '') : '新版本已通过健康检查并完成切换';
+}
+
 function statusHtml(data) {
   const info = taskInfo(data);
   const rbPending = !!(data && data.rollback_pending);
@@ -836,20 +842,20 @@ function statusHtml(data) {
   const polling = !!(state && state.polling);
 
   let title = '升级状态';
-  let sub = '当前没有正在进行的升级';
+  let sub = '当前没有进行中的升级';
   let badge = stateBadge(rawState);
   let body = '';
 
   if (info.mode === 'none' && !queuedRollback) {
     title = '升级状态';
-    sub = '当前没有正在进行的升级';
+    sub = '当前没有进行中的升级';
     badge = '';
     body = `<div class="upg-empty">
       <span class="upg-empty-ico" aria-hidden="true">${icon('refresh', 22)}</span>
       <div class="upg-empty-title">暂无升级记录</div>
       <p class="upg-empty-desc">${state.supported
-        ? '当前没有排队或进行中的升级。上传官方发布包后，这里会显示每一步的实时进度与结果。'
-        : '当前部署不支持在线升级。待升级 worker 就绪后，可在此查看升级进度与历史。'}</p>
+        ? '当前没有排队或进行中的升级；上传发布包后将在此显示进度'
+        : '当前部署不支持在线升级；worker 就绪后可查看进度与历史'}</p>
     </div>`;
   } else if (queuedRollback) {
     title = '正在回滚';
@@ -862,7 +868,7 @@ function statusHtml(data) {
       'warning',
       spinnerHtml(),
       '回滚请求已提交，等待 worker 处理…',
-      'worker 接单后会恢复升级前的应用与数据；期间服务可能短暂不可用，请保持页面打开，状态会自动刷新。'
+      'worker 接单后将恢复升级前的应用与数据，期间服务短暂不可用，状态自动刷新'
     ) + metaHtml([
       { label: '当前版本', value: versionLabel(cur) },
       { label: '回滚目标', value: versionLabel(target) },
@@ -877,7 +883,7 @@ function statusHtml(data) {
       'info',
       spinnerHtml(),
               '已上传，等待升级 worker 接单…',
-      'worker 会定期检查任务队列，接单后自动校验发布包并开始升级。请保持页面打开；升级期间服务可能短暂不可用。'
+      '接单后自动校验并升级，请保持页面打开'
     ) + metaHtml([
       { label: '目标版本', value: versionLabel(p.version || rec.to_version) },
       { label: '发布包', value: p.filename || rec.filename || '', wide: true },
@@ -890,11 +896,11 @@ function statusHtml(data) {
   } else if (info.mode === 'active') {
     const rolling = rawState === 'rolling_back';
     title = rolling ? '正在回滚' : '当前升级';
-    sub = rolling ? 'worker 正在恢复旧版本，请稍候' : 'worker 正在执行升级，请保持页面打开';
+    sub = rolling ? 'worker 正在恢复旧版本' : 'worker 正在执行升级，请保持页面打开';
     const dur = recordDuration(rec, { live: true });
     body = (rolling
-      ? bannerHtml('warning', spinnerHtml(), '正在回滚到上一版本…', 'worker 正在恢复旧版本应用与数据；期间服务可能短暂不可用，请保持页面打开。')
-      : bannerHtml('info', spinnerHtml(), `正在执行：${meta.label}`, '升级期间服务可能短暂不可用；请保持页面打开，不要关闭页面或重复上传发布包。')
+      ? bannerHtml('warning', spinnerHtml(), '正在回滚到上一版本…', '正在恢复旧版本应用与数据，期间服务可能短暂不可用')
+      : bannerHtml('info', spinnerHtml(), `正在执行：${meta.label}`, '升级期间服务可能短暂不可用，请保持页面打开，勿重复上传')
     ) + metaHtml([
       { label: '版本变化', html: versionChangeHtml(rec.from_version || data.current_version, rec.to_version) },
       { label: '开始时间', value: fmtDateTime(rec.started_at || rec.uploaded_at) },
@@ -908,44 +914,46 @@ function statusHtml(data) {
     const key = rawState;
     if (key === 'success') {
       title = isReloading ? '升级完成' : '上次升级';
-      sub = isReloading ? '新版本已切换完成，页面即将刷新' : '最近一次升级已成功完成';
+      sub = isReloading ? '新版本已切换，页面即将刷新' : '最近一次升级结果';
+      // The success banner already carries the result; avoid a second identical badge.
+      if (!isReloading) badge = '';
       if (isReloading) {
         body = bannerHtml(
           'success',
           icon('check-circle', 18),
           '升级完成，正在刷新…',
-          '新版本已通过健康检查并完成切换，页面将在约 2 秒内自动刷新；如未自动跳转，请点击“立即刷新”。',
+          '新版本已通过健康检查，页面将在约 2 秒内刷新',
           `<button type="button" class="btn btn-outline upg-banner-btn" data-action="reload-now">${icon('refresh', 15)}<span>立即刷新</span></button>`
         );
       } else {
-        body = bannerHtml('success', icon('check-circle', 18), '升级成功', rec.message || '新版本已通过健康检查并完成切换。');
+        body = bannerHtml('success', icon('check-circle', 18), '升级成功', successDetail(rec.message));
       }
     } else if (key === 'rolled_back') {
       title = rbRequested ? '回滚结果' : '上次升级';
-      sub = rbRequested ? `回滚已完成，${BRAND.name} 已恢复到升级前的版本` : '升级未成功，worker 已回滚到升级前的版本';
+      sub = rbRequested ? `回滚完成，${BRAND.name} 已恢复到升级前版本` : '升级未成功，已自动回滚到升级前版本';
       body = bannerHtml(
         'warning',
         icon('rotate', 18),
         rbRequested ? '回滚完成，已恢复到上一版本' : '升级未成功，已自动回滚到上一版本',
-        rec.message || 'worker 已恢复升级前的应用与数据；请查看失败步骤与备份日志，确认服务运行正常。'
+        rec.message || 'worker 已恢复升级前的应用与数据；请查看失败步骤与备份日志'
       );
     } else if (key === 'failed') {
       title = rbRequested ? '回滚结果' : '上次升级';
-      sub = rbRequested ? '回滚未成功，请按提示人工处理' : '最近一次升级未成功，请查看失败原因';
+      sub = rbRequested ? '回滚未成功，请人工处理' : '最近一次升级未成功，请查看失败原因';
       body = bannerHtml(
         'danger',
         icon('alert-circle', 18),
         rbRequested ? '回滚失败，请人工介入' : '升级失败',
         rec.message || (rbRequested
-          ? '回滚未能完成，请按下方备份与日志提示人工恢复服务。'
-                  : '升级未完成；请查看失败步骤与备份日志，如服务异常请按项目部署文档处理。')
+          ? '回滚未完成，请参考下方备份与日志提示人工恢复'
+                  : '升级未完成；请查看失败步骤与备份日志，服务异常时参考项目部署文档')
       );
     } else {
       body = bannerHtml(
         meta.tone === 'warning' ? 'warning' : meta.tone === 'success' ? 'success' : 'muted',
         icon(meta.iconName, 18),
         meta.label,
-        rec.message || '本次升级未成功完成。'
+        rec.message || '本次升级未完成'
       );
     }
 
@@ -1042,7 +1050,7 @@ function historyHtml(data) {
     </div>` : `<div class="upg-empty upg-empty-sm">
       <span class="upg-empty-ico" aria-hidden="true">${icon('clock', 20)}</span>
       <div class="upg-empty-title">暂无升级记录</div>
-      <p class="upg-empty-desc">完成第一次升级后，这里会保留最近 10 次的结果与消息。</p>
+      <p class="upg-empty-desc">完成第一次升级后，将保留最近 10 次结果与消息</p>
     </div>`}
   </section>`;
 }
@@ -1051,12 +1059,10 @@ function contentHtml() {
   return `<div class="upg-content">
     <div id="upg-overview-slot"></div>
     <div id="upg-notice-slot"></div>
-    <div class="upg-grid">
-      <div class="upg-col-main">
-        <div id="upg-status-slot"></div>
-        ${uploadCardHtml()}
-      </div>
-      <aside class="upg-col-side">${guideHtml()}</aside>
+    <div id="upg-status-slot"></div>
+    <div class="upg-lower-grid">
+      ${uploadCardHtml()}
+      <aside class="upg-guide-slot">${guideHtml()}</aside>
     </div>
     <div id="upg-history-slot"></div>
   </div>`;
@@ -1067,7 +1073,7 @@ function shellHtml() {
     <header class="adm-head">
       <div class="adm-head-main">
         <h1 class="adm-title">系统升级</h1>
-                <p class="adm-sub">上传官方发布包，由部署主机上的升级 worker 自动完成校验、备份、构建、冒烟测试、切换与失败回滚</p>
+                <p class="adm-sub">上传官方发布包，自动校验、备份、构建并切换；失败自动回滚</p>
       </div>
       <div class="adm-actions">
         <button type="button" class="icon-btn bare adm-refresh" id="upg-refresh-btn" data-action="refresh" aria-label="刷新升级状态" title="刷新升级状态">${icon('refresh', 18)}</button>
@@ -1152,7 +1158,7 @@ function renderFileInfo() {
   } else if (state.shaState === 'ready' && state.sha) {
     shaLine = `<span class="upg-file-sha">SHA-256 <code class="upg-code upg-sha">${esc(state.sha)}</code></span>`;
   } else if (state.shaState === 'unsupported') {
-    shaLine = `<span class="upg-file-sha is-muted">${icon('info', 12)}<span>当前浏览器环境不支持本地 SHA-256 校验，将跳过本地校验（服务端仍会校验发布包）。</span></span>`;
+    shaLine = `<span class="upg-file-sha is-muted">${icon('info', 12)}<span>当前浏览器环境不支持本地 SHA-256 校验，将跳过本地校验（服务端仍会校验发布包）</span></span>`;
   }
   const stateText = state.fileIssue ? '本地检查未通过' : '已选择，准备上传';
   box.innerHTML = `<div class="upg-file-row">
@@ -1503,8 +1509,8 @@ async function pollTick() {
       state.watching = false;
       state.pollStoppedReason = 'http';
       state.pollError = error.status === 404
-        ? '刷新失败：后端尚未提供升级接口（HTTP 404）；请点击右上角刷新重试。'
-        : `刷新失败：${error.message || '没有访问升级接口的权限'}。`;
+        ? '刷新失败：后端未提供升级接口（HTTP 404），请刷新重试'
+        : `刷新失败：${error.message || '没有访问升级接口的权限'}`;
       renderRegions();
       return;
     }
@@ -1665,7 +1671,7 @@ async function uploadSelected() {
     } catch (error) {
       if (error && error.name === 'AbortError') return;
       if (!alive || !state) return;
-      state.uploadError = '网络连接失败，发布包未上传成功；请检查网络后重试。';
+      state.uploadError = '网络连接失败，请检查网络后重试';
       state.uploadErrorStatus = 0;
       announce('上传失败：网络连接失败');
       toast(state.uploadError, 'error');
@@ -1725,7 +1731,7 @@ async function uploadSelected() {
   } catch (error) {
     if (error && error.name === 'AbortError') return;
     if (!alive || !state) return;
-    state.uploadError = '上传过程中出现异常，请稍后重试。';
+    state.uploadError = '上传过程中出现异常，请稍后重试';
     state.uploadErrorStatus = 0;
     announce('上传失败：上传过程中出现异常');
   } finally {
@@ -1751,7 +1757,7 @@ async function requestRollback() {
   const to = last.to_version || state.data.current_version || '';
   const ok = await confirmDialog({
     title: '回滚到上一版本？',
-    message: `将把 ${BRAND.name} 从 ${versionLabel(to)} 回滚到 ${versionLabel(from)}。\n仅回滚 ${BRAND.name} 应用与对应数据库备份；数据目录中的其它内容与 .env 配置保留。回滚期间服务会短暂不可用。`,
+    message: `将把 ${BRAND.name} 从 ${versionLabel(to)} 回滚到 ${versionLabel(from)}\n仅恢复应用与数据库备份，保留其它数据与 .env 配置；回滚期间服务短暂不可用`,
     confirmText: '确认回滚',
     cancelText: '取消',
     danger: true,

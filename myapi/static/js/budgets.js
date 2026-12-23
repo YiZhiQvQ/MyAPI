@@ -182,7 +182,7 @@ function shellHtml() {
     <header class="adm-head bud-head">
       <div class="adm-head-main">
         <h1 class="adm-title">预算管理</h1>
-        <p class="adm-sub">为成员与全站设置 5 小时 / 1 天 / 1 个月预算，超限自动拦截。</p>
+        <p class="adm-sub">成员与全站预算，超限实时拦截</p>
       </div>
       <div class="adm-actions bud-head-actions">
         <button type="button" class="icon-btn bare adm-refresh bud-refresh" id="bud-refresh" data-action="refresh" aria-label="刷新预算数据" title="刷新预算数据">${icon('refresh', 18)}</button>
@@ -201,7 +201,7 @@ function shellHtml() {
             <h2 class="bud-section-title" id="bud-global-title">全站总预算</h2>
             <span class="bud-pill" id="bud-global-count" hidden></span>
           </div>
-          <p class="bud-section-desc">全站所有请求的消费合计（含管理员）。任一周期超限，新请求将被拒绝并返回 429。</p>
+          <p class="bud-section-desc">全站请求消费合计（含管理员）；任一周期超限即返回 429</p>
         </div>
         <div class="bud-section-actions">
           <button type="button" class="btn btn-outline btn-sm" id="bud-global-reset-all" data-action="reset-global-all" hidden>${icon('rotate', 15)}<span>重置全部用量</span></button>
@@ -218,7 +218,7 @@ function shellHtml() {
             <h2 class="bud-section-title" id="bud-members-title">成员预算</h2>
             <span class="bud-pill" id="bud-member-pill" hidden></span>
           </div>
-          <p class="bud-section-desc">可为每位成员单独设置 5 小时 / 1 天 / 1 个月预算；未设置的周期不限制。成员预算与全站总预算同时生效，任一超限即拦截。</p>
+          <p class="bud-section-desc">每位成员可设 5 小时 / 1 天 / 1 个月预算，未设置的周期不限制；与全站总预算同时生效</p>
         </div>
       </header>
       <div class="bud-toolbar">
@@ -264,7 +264,7 @@ function renderRules() {
       </div>`;
     }).join('')}
   </div>
-  <div class="bud-rules-foot">${icon('info', 14)}<p>成员预算与全站总预算<strong>同时生效</strong>，任一周期超限即拦截请求（429）。管理员不受成员预算限制，总预算对全站所有请求生效（含管理员）。用量 = 窗口内消费 + 在途预占；重置只清用量，不改上限。</p></div>`;
+  <div class="bud-rules-foot">${icon('info', 14)}<p>成员与全站预算<strong>同时生效</strong>，任一周期超限即返回 429；管理员不受成员预算限制，全站预算对所有请求生效；用量 = 窗口内消费 + 在途预占，重置只清用量</p></div>`;
 }
 
 function statsSkeletonHtml() {
@@ -299,10 +299,10 @@ function renderStats() {
 
   const coverageSub = members <= 0
     ? '暂无普通成员账号'
-    : (without > 0 ? `<b>${esc(formatNumber(without))}</b> 位成员尚未设置成员预算` : '所有成员均已设置成员预算');
+    : (without > 0 ? `<b>${esc(formatNumber(without))}</b> 位成员未设置成员预算` : '所有成员均已设置');
   const rulesSub = globalRules > 0
-    ? `成员预算规则 ${esc(formatNumber(memberRules))} 条 · 共 <b>${esc(formatNumber(totalRules))}</b> 条规则生效`
-    : `全站尚未设置总预算 · 成员预算规则 ${esc(formatNumber(memberRules))} 条`;
+    ? `成员规则 ${esc(formatNumber(memberRules))} 条 · 共 <b>${esc(formatNumber(totalRules))}</b> 条生效`
+    : `全站未设置总预算 · 成员规则 ${esc(formatNumber(memberRules))} 条`;
 
   box.innerHTML = `
     <div class="bud-stat">
@@ -319,12 +319,12 @@ function renderStats() {
     <div class="bud-stat${warning > 0 ? ' is-warning' : ''}">
       <div class="bud-stat-head"><span class="bud-stat-label">预算预警</span><span class="bud-stat-ico ${warning > 0 ? 'is-amber' : 'is-muted'}" aria-hidden="true">${icon('alert', 16)}</span></div>
       <div class="bud-stat-val${warning > 0 ? ' is-warning-text' : ''}">${esc(formatNumber(warning))}<span class="bud-stat-unit">条</span></div>
-      <div class="bud-stat-sub">${warning > 0 ? '全部规则中，使用率达到 80% 且尚未用尽' : '暂无接近上限的预算规则'}</div>
+      <div class="bud-stat-sub">${warning > 0 ? '使用率 ≥80% 且未用尽' : '暂无接近上限的规则'}</div>
     </div>
     <div class="bud-stat${exhausted > 0 ? ' is-danger' : ''}">
       <div class="bud-stat-head"><span class="bud-stat-label">已用尽</span><span class="bud-stat-ico ${exhausted > 0 ? 'is-red' : 'is-muted'}" aria-hidden="true">${icon('alert-circle', 16)}</span></div>
       <div class="bud-stat-val${exhausted > 0 ? ' is-danger-text' : ''}">${esc(formatNumber(exhausted))}<span class="bud-stat-unit">条</span></div>
-      <div class="bud-stat-sub">${exhausted > 0 ? '已达上限，后续请求将被拦截（429）' : '所有预算规则均有剩余额度'}</div>
+      <div class="bud-stat-sub">${exhausted > 0 ? '已达上限，新请求返回 429' : '所有规则均有剩余额度'}</div>
     </div>`;
 }
 
@@ -337,7 +337,7 @@ function renderAlert() {
     box.innerHTML = '';
     return;
   }
-  box.innerHTML = `${icon('alert-circle', 17)}<span><b>刷新失败：</b>${esc(state.error)}。当前显示的是上次成功加载的数据。</span><button type="button" class="btn btn-outline btn-sm" data-action="retry">${icon('refresh', 14)}重试</button>`;
+  box.innerHTML = `${icon('alert-circle', 17)}<span><b>刷新失败：</b>${esc(state.error)}；当前显示上次成功加载的数据</span><button type="button" class="btn btn-outline btn-sm" data-action="retry">${icon('refresh', 14)}重试</button>`;
 }
 
 /* --------------------------------------------------------------------------
@@ -364,7 +364,7 @@ function emptyGlobalHtml() {
   return `<div class="state bud-empty bud-global-empty">
     <span class="state-icon" aria-hidden="true">${icon('wallet', 22)}</span>
     <div class="state-title">尚未设置全站总预算</div>
-    <p class="state-desc">未启用时，成员仅受各自的成员预算约束；未设置成员预算的成员需有有效的旧订阅额度，否则无法调用。</p>
+    <p class="state-desc">未启用时，成员仅受各自成员预算约束；无成员预算的成员沿用旧订阅额度，否则无法调用</p>
     <div class="state-actions"><button type="button" class="btn btn-primary btn-sm" data-action="edit-global">${icon('plus', 15)}添加总预算规则</button></div>
   </div>`;
 }
@@ -569,7 +569,7 @@ function renderMembers() {
     box.innerHTML = `<div class="state bud-empty is-compact">
       <span class="state-icon" aria-hidden="true">${icon('users', 22)}</span>
       <div class="state-title">还没有成员</div>
-      <p class="state-desc">添加成员后，即可为其设置 5 小时 / 1 天 / 1 个月预算。</p>
+      <p class="state-desc">添加成员后可设置 5 小时 / 1 天 / 1 个月预算</p>
       <div class="state-actions"><button type="button" class="btn btn-primary btn-sm" data-action="go-members">${icon('users', 15)}前往成员管理</button></div>
     </div>`;
     return;
@@ -579,7 +579,7 @@ function renderMembers() {
     box.innerHTML = `<div class="state bud-empty is-compact" role="status">
       <span class="state-icon" aria-hidden="true">${icon('search', 22)}</span>
       <div class="state-title">没有匹配的成员</div>
-      <p class="state-desc">没有找到符合当前搜索或筛选条件的成员，试试更换关键词或清除筛选。</p>
+      <p class="state-desc">无匹配成员，请调整搜索或筛选条件</p>
       <div class="state-actions"><button type="button" class="btn btn-outline btn-sm" data-action="clear-filters">${icon('rotate', 15)}清除筛选</button></div>
     </div>`;
     return;
@@ -1003,10 +1003,10 @@ function openGlobalEditor(focusPeriod) {
 
   const formHtml = `<div class="bud-form-lead">
       <span class="bud-form-lead-ico" aria-hidden="true">${icon('wallet', 16)}</span>
-      <p>全站总预算对全站所有请求的消费合计生效（含管理员）。未填写的周期不启用；任一周期用尽后，新请求会返回 429。</p>
+      <p>全站请求消费合计（含管理员）；留空周期不启用，任一周期用尽后返回 429</p>
     </div>
     <div class="bud-fields">${fieldsHtml}</div>
-    <p class="bud-form-tip">${icon('info', 14)}<span>留空 = 不启用该周期；填 0 表示该周期立即用尽并拦截。金额范围 0–1,000,000,000 元。</span></p>
+    <p class="bud-form-tip">${icon('info', 14)}<span>留空不启用，填 0 立即用尽；金额 0–1,000,000,000 元</span></p>
     <div class="bud-form-error" role="alert" hidden></div>`;
 
   const focusSel = focusPeriod && PERIOD_KEYS.includes(focusPeriod)
@@ -1015,7 +1015,7 @@ function openGlobalEditor(focusPeriod) {
 
   mountBudgetForm({
     title: '编辑全站总预算',
-    subtitle: '修改后立即生效，所有成员与管理员的新请求都会按新规则校验',
+    subtitle: '保存后立即生效，对所有新请求生效',
     formHtml,
     submitText: '保存总预算',
     initialFocus: focusSel,
@@ -1028,7 +1028,7 @@ function openGlobalEditor(focusPeriod) {
       if (!parsed.rules.length && hadRules) {
         const ok = await confirmDialog({
           title: '清空全站总预算？',
-          message: '清空后全站将没有总预算约束；未设置成员预算的成员将沿用旧订阅额度，若也没有有效的旧订阅额度则无法调用。\n\n已设置的成员预算不受影响。\n\n确定清空全部总预算吗？',
+          message: '清空后全站不再设总预算；无成员预算的成员沿用旧订阅额度，否则无法调用\n\n已设置的成员预算不受影响\n\n确定清空？',
           confirmText: '清空总预算',
           cancelText: '取消',
           danger: true,
@@ -1055,7 +1055,7 @@ function openMemberEditor(member) {
   const hadRules = memberHasRules(member);
   const legacy = member.legacy_fallback;
   const legacyNote = legacy
-    ? `<p class="bud-form-note">${icon('info', 13)}<span>该成员当前未设置成员预算，${esc(legacyLabel(legacy))}。</span></p>`
+    ? `<p class="bud-form-note">${icon('info', 13)}<span>该成员当前未设置成员预算，${esc(legacyLabel(legacy))}</span></p>`
     : '';
 
   const fieldsHtml = PERIOD_KEYS.map((key) => budgetFieldHtml({
@@ -1069,11 +1069,11 @@ function openMemberEditor(member) {
 
   const formHtml = `<div class="bud-form-lead">
       <span class="bud-form-lead-ico" aria-hidden="true">${icon('user', 16)}</span>
-      <p>成员预算与全站总预算<strong>同时生效</strong>，任一周期超限即拦截请求（429）。未填写的周期不设成员预算；管理员不受成员预算限制。</p>
+      <p>成员预算与全站预算<strong>同时生效</strong>，任一周期超限即返回 429；留空周期不设预算</p>
     </div>
     ${legacyNote}
     <div class="bud-fields">${fieldsHtml}</div>
-    <p class="bud-form-tip">${icon('info', 14)}<span>留空 = 不设置该周期；填 0 表示该周期立即用尽并拦截。金额范围 0–1,000,000,000 元。清空全部周期会同步清零旧日 / 月订阅额度。</span></p>
+    <p class="bud-form-tip">${icon('info', 14)}<span>留空不设置，填 0 立即用尽；金额 0–1,000,000,000 元；清空全部周期同时清零旧日/月订阅额度</span></p>
     <div class="bud-form-error" role="alert" hidden></div>`;
 
   mountBudgetForm({
@@ -1091,7 +1091,7 @@ function openMemberEditor(member) {
       if (!parsed.rules.length && hadRules) {
         const ok = await confirmDialog({
           title: `清空 ${name} 的成员预算？`,
-          message: '清空后该成员将没有成员预算，仅受全站总预算约束；若全站也未设置总预算，该成员将无法调用。\n\n旧的每日 / 每月订阅额度也会同步清零。\n\n确定清空吗？',
+          message: '清空后该成员仅受全站预算约束；全站也未设置时无法调用，旧日/月订阅额度同步清零\n\n确定清空？',
           confirmText: '清空成员预算',
           cancelText: '取消',
           danger: true,
@@ -1133,7 +1133,7 @@ function handleResetGlobal(period) {
     const p = periodInfo(period, state.data);
     const ok = await confirmDialog({
       title: `重置总预算用量 · ${p.label}`,
-      message: `将清零「${p.label}」周期的已用统计，预算上限 ${formatMoney(rule.amount_yuan, 2)} 保持不变。\n\n重置后从此刻重新累计，此前的消费不再计入该周期。\n\n确定继续吗？`,
+      message: `将清零「${p.label}」已用统计，上限 ${formatMoney(rule.amount_yuan, 2)} 不变；从当前时刻重新累计\n\n确定重置？`,
       confirmText: '重置用量',
       cancelText: '取消',
       icon: 'rotate',
@@ -1158,7 +1158,7 @@ function handleResetGlobalAll() {
     const labelsText = rules.map((rule) => periodInfo(rule.period, state.data).label).join('、');
     const ok = await confirmDialog({
       title: '重置全部总预算用量',
-      message: `将清零全站已启用的 ${rules.length} 条总预算规则（${labelsText}）的已用统计，预算上限保持不变。\n\n重置后从此刻重新累计，此前的消费不再计入这些周期。\n\n确定继续吗？`,
+      message: `将清零 ${rules.length} 条总预算规则（${labelsText}）的已用统计，上限不变；从当前时刻重新累计\n\n确定重置？`,
       confirmText: '全部重置',
       cancelText: '取消',
       icon: 'rotate',
@@ -1201,7 +1201,7 @@ function openMemberReset(member) {
 
   const formHtml = `<div class="bud-form-lead">
       <span class="bud-form-lead-ico" aria-hidden="true">${icon('rotate', 16)}</span>
-      <div><strong>只清零用量统计，不改变预算上限。</strong><p>重置后从当前时刻重新累计，被重置周期此前的消费不再计入。</p></div>
+      <div><strong>仅清零用量统计，上限不变</strong><p>从当前时刻重新累计</p></div>
     </div>
     <fieldset class="bud-reset-set">
       <legend class="bud-reset-legend">选择要重置的周期</legend>
@@ -1215,12 +1215,12 @@ function openMemberReset(member) {
       </label>
       ${radioHtml}
     </fieldset>
-    <p class="bud-form-tip">${icon('info', 14)}<span>若包含 1 天周期，会同时恢复因预算自动停用的令牌；被重置的 1 天 / 1 个月周期也会同步清零旧订阅的日 / 月计数。</span></p>
+    <p class="bud-form-tip">${icon('info', 14)}<span>1 天 / 1 个月周期同时清零旧订阅对应计数</span></p>
     <div class="bud-form-error" role="alert" hidden></div>`;
 
   const mounted = mountBudgetForm({
     title: `重置预算用量 · ${name}`,
-    subtitle: `@${member.username || ''} · 仅重置所选周期的已用统计`,
+    subtitle: `@${member.username || ''} · 仅清零所选周期用量`,
     formHtml,
     submitText: '重置用量',
     initialFocus: 'input[name="bud-reset-period"]',

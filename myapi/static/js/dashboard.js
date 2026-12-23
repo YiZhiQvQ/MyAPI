@@ -398,6 +398,12 @@ function quotaHeadline(item) {
   const display = String(item.display || '').trim();
   if (!display) return `${name} 暂无`;
   if (item.kind === 'balance') return `${name} 余额 ${display}`;
+  if (item.kind === 'weekly_percent') {
+    const remaining = Number(item.remaining_percent);
+    if (Number.isFinite(remaining)) {
+      return `${name} 剩余额度 ${formatNumber(remaining, Number.isInteger(remaining) ? 0 : 1)}%`;
+    }
+  }
   return `${name} ${display}`;
 }
 function quotaUpdatedText(ts) {
@@ -433,16 +439,16 @@ function channelQuotaInnerHTML() {
   let secondaryTitle = '';
   if (loading) {
     primaryText = '查询中…';
-    secondaryText = '正在获取渠道额度';
+    secondaryText = '正在获取剩余额度';
     footText = '请稍候';
-    primaryTitle = '正在查询渠道额度…';
+    primaryTitle = '正在查询剩余额度…';
   } else if (failed) {
     primaryText = '暂无';
-    secondaryText = '额度查询失败，可刷新重试';
-    footText = '额度查询失败';
-    primaryTitle = `额度查询失败${state.quotaError ? `：${state.quotaError}` : ''}`;
+    secondaryText = '剩余额度查询失败，可刷新重试';
+    footText = '剩余额度查询失败';
+    primaryTitle = `剩余额度查询失败${state.quotaError ? `：${state.quotaError}` : ''}`;
   } else {
-    footText = quotaUpdatedText(state.quotaUpdatedAt) || '额度数据已更新';
+    footText = quotaUpdatedText(state.quotaUpdatedAt) || '剩余额度已更新';
     if (!primary) {
       primaryTitle = '当前没有启用的渠道';
     } else {
@@ -458,7 +464,7 @@ function channelQuotaInnerHTML() {
   }
   const muted = loading || failed;
   return `<div class="kpi-top">
-      <span class="kpi-label">渠道额度</span>
+      <span class="kpi-label">剩余额度</span>
       <span class="kpi-icon tone-blue" aria-hidden="true">${icon('wallet', 16)}</span>
     </div>
     <div class="kpi-quota-primary${muted ? ' is-muted' : ''}" title="${escapeHtml(primaryTitle)}">${escapeHtml(primaryText)}</div>
@@ -467,13 +473,13 @@ function channelQuotaInnerHTML() {
 }
 
 function channelQuotaCardHTML() {
-  return `<article class="kpi-card kpi-quota" id="kpi-channel-quota" aria-label="渠道额度" title="${escapeHtml(channelQuotaCardTitle())}">${channelQuotaInnerHTML()}</article>`;
+  return `<article class="kpi-card kpi-quota" id="kpi-channel-quota" aria-label="剩余额度" title="${escapeHtml(channelQuotaCardTitle())}">${channelQuotaInnerHTML()}</article>`;
 }
 
 function channelQuotaCardTitle() {
   const status = state.quotaStatus;
-  if (status === 'loading' || status === 'idle') return '正在查询渠道额度…';
-  if (status === 'error') return `额度查询失败${state.quotaError ? `：${state.quotaError}` : ''}`;
+  if (status === 'loading' || status === 'idle') return '正在查询剩余额度…';
+  if (status === 'error') return `剩余额度查询失败${state.quotaError ? `：${state.quotaError}` : ''}`;
   const titles = quotaEnabledItems().slice(0, 2).map(quotaItemTitle).filter(Boolean);
   return titles.length ? titles.join(' ｜ ') : '当前没有启用的渠道';
 }
@@ -1832,7 +1838,7 @@ async function loadChannelQuotas({ force = false, showLoading = false } = {}) {
     if (error && error.name === 'AbortError' && !timedOut) return;
     state.quotaItems = [];
     state.quotaStatus = 'error';
-    state.quotaError = timedOut ? '额度查询超时' : ((error && error.message) || '额度查询失败');
+    state.quotaError = timedOut ? '剩余额度查询超时' : ((error && error.message) || '剩余额度查询失败');
     state.quotaUpdatedAt = 0;
     state.quotaGeneratedAt = 0;
     renderChannelQuotaCard();

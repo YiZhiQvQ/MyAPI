@@ -102,19 +102,19 @@ function percentTextOf(quota) {
 /** Third channel-card metric: quota text derived from /api/admin/channel-quotas. */
 function quotaMetric(item) {
   if (!state || state.quotaLoading) {
-    return { text: '…', title: '正在查询渠道额度…', muted: true };
+    return { text: '…', title: '正在查询剩余额度…', muted: true };
   }
   const quota = state.quotas instanceof Map ? state.quotas.get(Number(item.id)) : null;
   if (!quota) {
     return {
       text: '暂无',
-      title: state.quotaError ? `额度查询失败：${state.quotaError}` : '暂无额度数据',
+      title: state.quotaError ? `剩余额度查询失败：${state.quotaError}` : '暂无剩余额度数据',
       muted: true,
     };
   }
   const detail = String(quota.detail || '').trim();
   const updated = quotaUpdatedLabel(quota.fetched_at || state.quotaGeneratedAt || state.quotaUpdatedAt);
-  const title = [detail, updated].filter(Boolean).join(' · ') || '暂无额度数据';
+  const title = [detail, updated].filter(Boolean).join(' · ') || '暂无剩余额度数据';
   if (quota.available === false || !quota.kind || quota.kind === 'none') {
     return { text: '暂无', title, muted: true };
   }
@@ -387,7 +387,7 @@ function channelCard(item) {
         <span class="adm-metric-val">${esc(formatNumber(item.today_calls))}<small> 次</small></span>
       </div>
       <div class="adm-metric">
-        <span class="adm-metric-label">额度</span>
+        <span class="adm-metric-label">剩余额度</span>
         <span class="adm-metric-val${quota.muted ? ' is-muted' : ''}" title="${esc(quota.title)}">${esc(quota.text)}</span>
       </div>
     </div>
@@ -510,7 +510,7 @@ async function loadQuotas({ force = false } = {}) {
     if (error && error.name === 'AbortError' && !timedOut) return;
     state.quotas = new Map();
     state.quotaLoading = false;
-    state.quotaError = timedOut ? '额度查询超时' : ((error && error.message) || '额度查询失败');
+    state.quotaError = timedOut ? '剩余额度查询超时' : ((error && error.message) || '剩余额度查询失败');
     state.quotaUpdatedAt = 0;
     state.quotaGeneratedAt = 0;
     if (state.loaded) renderList();

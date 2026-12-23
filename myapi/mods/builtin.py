@@ -44,35 +44,11 @@ PROBE_ERROR_PREFIX = "MiniMax 额度探测失败"
 
 # Seed definitions.  ``ensure_builtin_mods`` inserts them with INSERT OR IGNORE
 # semantics and never overwrites existing rows.
+# v1.5.0: budget enforcement belongs to 预算管理 / the request gate; the old
+# daily_cap & subscription_reset builtin rules are retired and removed at
+# startup (see service.ensure_builtin_mods).  Only the channel routing rule
+# remains built in.
 BUILTIN_MODS: List[Dict[str, Any]] = [
-    {
-        "name": "每日订阅重置",
-        "builtin_key": "subscription_reset",
-        "description": (
-            "按 daily/weekly/monthly 周期把到期订阅的用量归零（last_reset_at=周期开始，"
-            "next_reset_at=下一周期开始），并按成员每日预算恢复被自动停用的令牌"
-            "（预算内恢复、预算用尽保持；管理员/无有效日预算的遗留令牌恢复；次日生效；"
-            "管理员重置额度后从重置时刻重新累计）"
-        ),
-        "scope": "subscriptions",
-        "priority": 10,
-        "schedule_every": 60,
-        "config": {},
-    },
-    {
-        "name": "每日预算封顶（按成员预算）",
-        "builtin_key": "daily_cap",
-        "description": (
-            "按成员当前 active 日订阅预算执行：对每个启用令牌统计所属成员有效当日消费"
-            "（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该成员每日预算即停用"
-            "其全部启用令牌并标记 auto_disabled=1；管理员、无订阅、零预算及非日周期订阅跳过；"
-            "次日由订阅重置规则恢复"
-        ),
-        "scope": "tokens",
-        "priority": 10,
-        "schedule_every": 60,
-        "config": dict(DEFAULT_DAILY_CAP_CONFIG),
-    },
     {
         "name": "MiniMax 周额度降级",
         "builtin_key": "minimax_priority",
@@ -937,17 +913,17 @@ async def run_minimax_priority(
 
     pct_text = _fmt_pct(used)
     if changed and demote:
-        summary = "MiniMax 周额度 %s%%，优先级 %s → %s（降级）" % (
+        summary = "MiniMax 周额度已用 %s%%，优先级 %s → %s（降级）" % (
             pct_text, before, target_priority
         )
     elif changed:
-        summary = "MiniMax 周额度 %s%%，优先级 %s → %s（恢复）" % (
+        summary = "MiniMax 周额度已用 %s%%，优先级 %s → %s（恢复）" % (
             pct_text, before, target_priority
         )
     elif demote:
-        summary = "MiniMax 周额度 %s%%，保持降级优先级 %s" % (pct_text, target_priority)
+        summary = "MiniMax 周额度已用 %s%%，保持降级优先级 %s" % (pct_text, target_priority)
     else:
-        summary = "MiniMax 周额度 %s%%，保持优先级 %s" % (pct_text, target_priority)
+        summary = "MiniMax 周额度已用 %s%%，保持优先级 %s" % (pct_text, target_priority)
 
     detail = dict(base_detail)
     detail.update(

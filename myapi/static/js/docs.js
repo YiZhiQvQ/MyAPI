@@ -110,7 +110,7 @@ function shellHtml() {
         <div class="docs-hero-main">
           <div class="docs-eyebrow">${icon('file-text', 14)}<span>帮助中心 · 正式文档</span></div>
           <h1 class="docs-title">使用文档</h1>
-          <p class="docs-lead" id="docs-lead">面向管理员与日常运营人员的操作手册。</p>
+          <p class="docs-lead" id="docs-lead">面向管理员与日常运营人员的操作手册</p>
           <div class="docs-meta" id="docs-meta"></div>
         </div>
         <div class="docs-hero-actions">
@@ -140,7 +140,7 @@ function paintShellData() {
     const parts = [];
     if (brand) parts.push(`${brand} ${d.tagline || BRAND.tagline || ''}`.trim());
     if (version) parts.push(`v${version}`);
-    lead.textContent = `${parts.join(' · ')} — 面向管理员与日常运营人员的正式操作手册，覆盖预算、趋势、规则、升级与排障。`;
+    lead.textContent = `${parts.join(' · ')} — 管理员操作手册：预算、趋势、规则、升级与排障`;
   }
   const meta = $('#docs-meta');
   if (meta) {
@@ -179,16 +179,16 @@ function errorHtml(error) {
   const err = error || {};
   const status = Number(err.status) || 0;
   let title = '使用文档加载失败';
-  let desc = err.message || '读取使用文档时出现问题，请稍后重试。';
+  let desc = err.message || '读取使用文档失败，请稍后重试';
   if (status === 404) {
     title = '使用文档尚未部署';
-    desc = err.message || '缺少 docs/USER_GUIDE.md。请使用完整发布包重新部署后重试。';
+    desc = err.message || '缺少 docs/USER_GUIDE.md，请使用完整发布包重新部署';
   } else if (status === 403) {
     title = '无权查看使用文档';
-    desc = err.message || '请使用管理员账号登录后查看。';
+    desc = err.message || '请使用管理员账号登录后查看';
   } else if (status === 0) {
     title = '无法连接服务';
-    desc = err.message || '网络连接失败，请检查网络或服务状态后重试。';
+    desc = err.message || '网络连接失败，请检查服务状态后重试';
   }
   return `<div class="card state is-error docs-error">
     <span class="state-icon">${icon('file-text', 22)}</span>
@@ -204,7 +204,7 @@ function contentHtml() {
   const d = state.data;
   const sections = d.sections || [];
   if (!sections.length) {
-    return `<div class="card state docs-empty"><span class="state-icon">${icon('file-text', 22)}</span><div class="state-title">文档暂无内容</div><p class="state-desc">docs/USER_GUIDE.md 中没有可显示的章节。</p></div>`;
+    return `<div class="card state docs-empty"><span class="state-icon">${icon('file-text', 22)}</span><div class="state-title">文档暂无内容</div><p class="state-desc">docs/USER_GUIDE.md 中没有可显示的章节</p></div>`;
   }
   const toc = sections.map((s) => `
     <a class="docs-toc-link" href="javascript:void(0)" data-doc-target="${esc(s.id)}" data-doc-section="${esc(s.id)}">
@@ -246,7 +246,7 @@ function contentHtml() {
         </div>
         <div class="docs-search-empty" id="docs-search-empty" hidden>
           <div class="docs-search-empty-title">没有匹配「<span id="docs-search-empty-q"></span>」的章节</div>
-          <p class="docs-search-empty-desc">可尝试更短的关键词，例如「预算」「升级」「回滚」「导入」「令牌」，或清除搜索查看完整文档。</p>
+          <p class="docs-search-empty-desc">可尝试更短的关键词，如「预算」「升级」「回滚」，或清除搜索查看完整文档</p>
           <button type="button" class="btn btn-outline btn-sm" data-docs-action="clear-search">清除搜索</button>
         </div>
         <article class="docs-content adm-panel" aria-label="使用文档正文">

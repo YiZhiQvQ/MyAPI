@@ -3,8 +3,9 @@
 Supported providers:
 
 * ``deepseek`` — ``GET {base}/user/balance`` -> remaining CNY account balance.
-* ``minimax``  — weekly token-plan usage percent (``current_weekly_used_percent``)
-  via the same quota endpoint the MiniMax demotion rule uses.
+* ``minimax``  — weekly token-plan **remaining** percent (100 minus
+  ``current_weekly_used_percent``) via the same quota endpoint the MiniMax
+  demotion rule uses.
 * everything else (custom/generic providers) is not queryable -> ``暂无``.
 
 The admin UI must never block on upstream probes: ``get_channel_quotas`` runs
@@ -290,11 +291,11 @@ async def _probe_channel(
     return {
         "available": True,
         "kind": "weekly_percent",
-        "display": "周额度 %s%%" % _fmt_number(used),
+        "display": "周剩余额度 %s%%" % _fmt_number(remaining),
         "reason": "",
-        "detail": "MiniMax 周额度已用 %s%%，剩余 %s%%" % (_fmt_number(used), _fmt_number(remaining)),
+        "detail": "MiniMax 周额度剩余 %s%%，已用 %s%%" % (_fmt_number(remaining), _fmt_number(used)),
         "error": "",
-        "value": used,
+        "value": remaining,
         "unit": "percent",
         "balance": None,
         "currency": None,

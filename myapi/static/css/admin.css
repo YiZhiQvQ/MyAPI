@@ -1288,8 +1288,10 @@
 .upg-skel-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; overflow: hidden; }
 .upg-skel-overview .upg-fact { gap: 8px; }
 .upg-skel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.upg-skel-steps { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
-.upg-skel-step { display: block; height: 42px; border-radius: 8px; }
+.upg-skel-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 9px 16px; margin-top: 14px; padding: 11px 13px; border-radius: 10px; background: var(--adm-bg-soft); border: 1px solid var(--adm-line-soft); }
+.upg-skel-metaitem { display: block; height: 28px; border-radius: 6px; }
+.upg-skel-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.upg-skel-step { display: block; height: 42px; border-radius: 10px; }
 
 /* --- 不支持在线升级提示 --- */
 .upg-alert { display: flex; align-items: flex-start; gap: 10px; padding: 13px 15px; border-radius: 12px; border: 1px solid var(--adm-warning-border); background: var(--adm-warning-soft); color: #7a3a08; font-size: 13px; line-height: 1.65; min-width: 0; overflow-wrap: anywhere; }
@@ -1300,9 +1302,11 @@
 .upg-alert-hint { margin: 5px 0 0; font-size: 12px; line-height: 1.6; color: #92531a; overflow-wrap: anywhere; }
 .upg-alert .upg-code { background: #ffffff; border-color: var(--adm-warning-border); color: #7a3a08; }
 
-/* --- 双栏布局 --- */
-.upg-grid { display: grid; grid-template-columns: minmax(0, 1.52fr) minmax(300px, 1fr); gap: 14px; align-items: start; min-width: 0; }
-.upg-col-main, .upg-col-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* --- 下半区双栏（上传发布包 / 升级说明；状态卡为整行） --- */
+.upg-lower-grid { display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr); gap: 14px; align-items: stretch; min-width: 0; }
+.upg-lower-grid > * { min-width: 0; }
+.upg-guide-slot { display: flex; min-width: 0; }
+.upg-guide-slot > .upg-guide { flex: 1 1 auto; }
 
 /* --- 卡片通用 --- */
 .upg-status-card, .upg-upload, .upg-history { padding: 18px 20px; min-width: 0; }
@@ -1342,7 +1346,7 @@
 /* --- 元信息（版本 / 时间 / 请求 ID / 发布包 / SHA-256） --- */
 .upg-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 9px 16px; margin: 14px 0 0; padding: 11px 13px; border-radius: 10px; background: var(--adm-bg-soft); border: 1px solid var(--adm-line-soft); }
 .upg-meta-item { min-width: 0; }
-.upg-meta-item.is-wide { grid-column: 1 / -1; }
+.upg-meta-item.is-wide { grid-column: span 2; }
 .upg-meta-label { margin: 0 0 2px; font-size: 11.5px; line-height: 1.45; color: var(--adm-text-3); }
 .upg-meta-val { margin: 0; font-size: 12.5px; font-weight: 500; line-height: 1.6; color: var(--adm-text-2); overflow-wrap: anywhere; word-break: break-word; }
 .upg-meta-val .upg-code { font-weight: 400; }
@@ -1360,9 +1364,8 @@
 .upg-steps-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .upg-steps-title { font-size: 12.5px; font-weight: 600; color: var(--adm-text-2); }
 .upg-steps-count { font-size: 11.5px; color: var(--adm-text-3); font-variant-numeric: tabular-nums; }
-.upg-steps-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--adm-line-soft); border-radius: 10px; overflow: hidden; background: #ffffff; }
-.upg-step { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; min-width: 0; }
-.upg-step + .upg-step { border-top: 1px solid var(--adm-line-soft); }
+.upg-steps-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; background: transparent; }
+.upg-step { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; min-width: 0; border: 1px solid var(--adm-line-soft); border-radius: 10px; background: #ffffff; }
 .upg-step.is-running { background: #f7faff; }
 .upg-step.is-danger { background: #fffafa; }
 .upg-step-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--adm-bg-soft); border: 1px solid var(--adm-line-soft); color: var(--adm-text-3); margin-top: 1px; }
@@ -1380,7 +1383,14 @@
 .upg-step.is-danger .upg-step-state { background: var(--adm-danger-soft); color: var(--adm-danger); }
 .upg-step.is-warning .upg-step-state { background: var(--adm-warning-soft); color: var(--adm-warning); }
 .upg-step-at { margin-left: auto; flex: none; font-size: 11px; line-height: 1.8; color: var(--adm-text-4); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.upg-step-detail { margin: 3px 0 0; font-size: 12px; line-height: 1.65; color: var(--adm-text-3); overflow-wrap: anywhere; word-break: break-word; }
+.upg-step-more { margin-top: 3px; min-width: 0; }
+.upg-step-more > summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; list-style: none; font-size: 11.5px; line-height: 1.55; color: var(--adm-text-4); border-radius: 4px; }
+.upg-step-more > summary::-webkit-details-marker { display: none; }
+.upg-step-more > summary::before { content: "+"; display: inline-block; width: 10px; font-weight: 600; color: var(--adm-text-4); }
+.upg-step-more[open] > summary::before { content: "−"; }
+.upg-step-more > summary:hover { color: var(--adm-text-2); }
+.upg-step-more > summary:focus-visible { outline: 2px solid var(--adm-blue); outline-offset: 2px; }
+.upg-step-detail { margin: 5px 0 0; padding-top: 6px; border-top: 1px dashed var(--adm-line-soft); font-size: 12px; line-height: 1.65; color: var(--adm-text-3); overflow-wrap: anywhere; word-break: break-word; }
 .upg-steps-empty { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 10px 12px; border-radius: 9px; background: var(--adm-bg-soft); border: 1px dashed var(--adm-line); font-size: 12px; line-height: 1.6; color: var(--adm-text-3); overflow-wrap: anywhere; }
 .upg-steps-empty .icon { flex: none; margin-top: 2px; color: var(--adm-text-4); }
 
@@ -1497,12 +1507,14 @@
 
 /* --- 响应式：≤960 单栏；≤760 概览两列 + 历史卡片化 --- */
 @media (max-width: 960px) {
-  .upg-grid { grid-template-columns: 1fr; }
+  .upg-lower-grid { grid-template-columns: 1fr; }
+  .upg-steps-list, .upg-skel-steps { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 760px) {
   .upg-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .upg-overview .upg-fact:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--adm-line-soft); }
+  .upg-meta-item.is-wide { grid-column: 1 / -1; }
   .upg-skel-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .upg-skel-overview .upg-fact:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--adm-line-soft); }
 

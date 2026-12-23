@@ -37,7 +37,7 @@ function freshState() {
   return {
     mods: [],
     runs: [],
-    meta: { scheduler: {}, conditionHelp: FALLBACK_CONDITION_HELP, actionHelp: FALLBACK_ACTION_HELP, jsTemplate: FALLBACK_JS_TEMPLATE, dailyBudgetOverview: null, raw: {} },
+    meta: { scheduler: {}, conditionHelp: FALLBACK_CONDITION_HELP, actionHelp: FALLBACK_ACTION_HELP, jsTemplate: FALLBACK_JS_TEMPLATE, raw: {} },
     runFilter: 'all',
     runsExpanded: false,
     quotaPerUnit: 1000000,
@@ -85,7 +85,7 @@ const FALLBACK_CONDITION_HELP = [
   { key: 'hour_in / hour_range', label: '按本地小时匹配；range 为左闭右开', example: '{"hour_range":[9,12]}' },
   { key: 'weekday_range', label: '按星期匹配（周一=1，周日=7，两端包含）', example: '{"weekday_range":[1,5]}' },
   { key: 'token_used_today_gte', label: '有效当日已用额度 ≥ 阈值（quota）', example: '{"token_used_today_gte":50000000}' },
-  { key: 'quota_used_percent_gte', label: '当前订阅预算使用率 ≥ 百分比', example: '{"quota_used_percent_gte":97}' },
+  { key: 'quota_used_percent_gte', label: '当前订阅额度使用率 ≥ 百分比', example: '{"quota_used_percent_gte":97}' },
   { key: 'channel_name / request_path', label: '按渠道名 / 请求接口路径匹配', example: '{"request_path":"/v1/messages"}' },
   { key: 'field / op / value', label: '通用写法：field 可为 model、user、user_id、token_name、token_id、hour、weekday、request_path、channel_name、token_used_today、quota_used_percent、stream；op 支持 eq、ne、gt、gte、lt、lte、in、contains、startswith、endswith、regex', example: '{"field":"model","op":"eq","value":"my-model"}' },
 ];
@@ -173,26 +173,6 @@ const DECL_TEMPLATES = [
     when: { all: [{ weekday_range: [1, 5] }, { hour_range: [9, 12] }] },
     then: [{ type: 'usage.multiply', value: 1.5 }],
     hint: 'weekday_range 两端都包含（周一=1，周日=7）；usage.multiply.value 为大于 0 的倍率（最大 1000）',
-  },
-  {
-    id: 'daily-cap',
-    label: '每日预算封顶（逐令牌）',
-    name: '每日预算封顶（逐令牌）',
-    description: '每分钟检查每个启用令牌的预算使用率，达到 100% 时停用令牌并标记为预算自动停用；次日由「每日订阅重置」恢复',
-    trigger: 'schedule', scope: 'tokens', schedule_every: 60, cron_expr: '',
-    when: { quota_used_percent_gte: 100 },
-    then: [{ type: 'token.disable' }],
-    hint: 'quota_used_percent_gte 基于当前订阅预算使用率；token.disable 仅可用于 scope=tokens 的定时/混合规则；系统已内置更完整的「每日预算封顶（按成员预算）」规则，通常无需重复创建',
-  },
-  {
-    id: 'subscription-reset',
-    label: '每日订阅重置',
-    name: '每日订阅重置（自定义示例）',
-    description: '每天 00:00–00:59 每 5 分钟将到期的日/周/月订阅用量归零（重复执行是幂等的）',
-    trigger: 'schedule', scope: 'subscriptions', schedule_every: 300, cron_expr: '',
-    when: { hour_range: [0, 1] },
-    then: [{ type: 'subscription.reset' }],
-    hint: '系统已内置「每日订阅重置」规则并处理周期边界；此模板仅用于演示或自定义重置窗口；subscription.reset 仅可用于 scope=subscriptions',
   },
   {
     id: 'allow-all',
@@ -375,17 +355,13 @@ function shellHtml() {
     <header class="adm-head">
       <div class="adm-head-main">
         <h1 class="adm-title">规则中心</h1>
-        <p class="adm-sub">管理定时任务与请求规则</p>
+        <p class="adm-sub">管理定时任务与请求规则；预算由「预算管理」独立执行</p>
       </div>
       <div class="adm-actions">
         <button type="button" class="icon-btn bare adm-refresh" data-action="refresh" aria-label="刷新规则与执行记录" title="刷新">${icon('refresh', 18)}</button>
         <button type="button" class="btn btn-primary" data-action="add-rule">${icon('plus', 16)}<span>新建规则</span></button>
       </div>
     </header>
-    <div class="adm-notice is-info adm-mod-budget-note" role="note">
-      ${icon('info', 15)}
-      <div><b>预算与规则中心</b>：成员 5 小时 / 1 个月预算、全站总预算以及成员 1 天预算的<strong>硬性拦截</strong>，由「预算管理」在每次请求时实时执行（超限返回 429），<strong>不依赖本页规则</strong>。本页「每日预算封顶（按成员预算）」只在成员 1 天预算用尽后自动停用其令牌；「每日订阅重置」负责旧订阅周期归零、令牌恢复与没有新预算规则时的回退；「MiniMax 周额度降级」负责渠道优先级。停用预算类内置规则不会放开 1 天预算，但会失去令牌的自动停用 / 次日恢复。</div>
-    </div>
     <section class="adm-stats" id="adm-mod-stats" aria-label="规则引擎概览"></section>
     <div id="adm-mod-alert"></div>
     <div id="adm-mod-list" aria-live="polite"></div>
@@ -508,58 +484,9 @@ function triggerChipsHtml(mod) {
   return chips.join('');
 }
 
-function dailyBudgetOverview() {
-  const ov = state && state.meta && state.meta.dailyBudgetOverview;
-  return ov && typeof ov === 'object' && !Array.isArray(ov) ? ov : null;
-}
-
-function budgetYuanLabel(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return String(value === undefined || value === null ? '' : value);
-  return formatMoney(n, Number.isInteger(n) ? 0 : 2);
-}
-
-// Text shared by the date-cap rule card and the builtin edit modal, e.g.
-// "按成员 1 天预算执行 · 26 人（¥50 × 25，¥10 × 1）".  The overview is a
-// read-only snapshot from GET /api/admin/mods meta.daily_budget_overview.
-function dailyBudgetOverviewText() {
-  const ov = dailyBudgetOverview();
-  if (!ov) return '';
-  const employees = num(ov.employees);
-  if (!employees) {
-    const def = Number(ov.default_budget);
-    return Number.isFinite(def)
-      ? `按成员 1 天预算执行 · 暂无有效日预算成员（默认 ${budgetYuanLabel(def)}）`
-      : '按成员 1 天预算执行 · 暂无有效日预算成员';
-  }
-  let parts = [];
-  const counts = ov.counts_by_budget && typeof ov.counts_by_budget === 'object' && !Array.isArray(ov.counts_by_budget)
-    ? ov.counts_by_budget
-    : null;
-  if (counts) {
-    parts = Object.keys(counts)
-      .filter((k) => Number(counts[k]) > 0)
-      .map((k) => `${budgetYuanLabel(k)} × ${formatNumber(counts[k])}`);
-  }
-  if (!parts.length && Array.isArray(ov.budgets)) {
-    const tally = new Map();
-    for (const b of ov.budgets) {
-      const key = String(b && b.daily_budget_yuan !== undefined ? b.daily_budget_yuan : '');
-      if (key === '') continue;
-      tally.set(key, (tally.get(key) || 0) + 1);
-    }
-    parts = Array.from(tally.entries()).map(([k, n]) => `${budgetYuanLabel(k)} × ${formatNumber(n)}`);
-  }
-  return `按成员 1 天预算执行 · ${formatNumber(employees)} 人${parts.length ? `（${parts.join('，')}）` : ''}`;
-}
-
 function configSummary(mod) {
   const cfg = (mod.config && typeof mod.config === 'object' && !Array.isArray(mod.config)) ? mod.config : {};
   const type = String(mod.builtin_key || '');
-  const qpu = state.quotaPerUnit || 1000000;
-  if (type === 'daily_cap') {
-    return dailyBudgetOverviewText() || '按成员 1 天预算执行（预算来源：预算管理 → 成员预算「1 天」规则）';
-  }
   if (type === 'minimax_priority') {
     const parts = [];
     if (cfg.channel_id !== undefined) parts.push(`渠道 #${cfg.channel_id}`);
@@ -567,7 +494,6 @@ function configSummary(mod) {
     if (cfg.normal_priority !== undefined || cfg.demote_priority !== undefined) parts.push(`正常 ${cfg.normal_priority === undefined ? '—' : cfg.normal_priority} / 降级 ${cfg.demote_priority === undefined ? '—' : cfg.demote_priority}`);
     return parts.length ? parts.join(' · ') : '使用默认配置';
   }
-  if (type === 'subscription_reset') return '按订阅周期自动重置，无需额外配置';
   const keys = Object.keys(cfg);
   if (!keys.length) return '';
   let text = '';
@@ -657,7 +583,7 @@ function renderMods() {
     box.innerHTML = `${strip}<div class="adm-card"><div class="state adm-empty">
       <span class="state-icon">${icon('shield', 22)}</span>
       <div class="state-title">还没有规则</div>
-      <p class="state-desc">新建一条声明式或 JS 规则，用来自动调整路由、拒绝请求、限制预算或定时重置订阅</p>
+      <p class="state-desc">新建声明式或 JS 规则，用于路由、令牌、订阅与请求处理自动化</p>
       <div class="state-actions"><button type="button" class="btn btn-primary btn-sm" data-action="add-rule">${icon('plus', 15)}新建规则</button></div>
     </div></div>`;
     return;
@@ -800,7 +726,6 @@ async function load({ silent = false } = {}) {
       conditionHelp: Array.isArray(meta.condition_help) && meta.condition_help.length ? meta.condition_help : FALLBACK_CONDITION_HELP,
       actionHelp: Array.isArray(meta.action_help) && meta.action_help.length ? meta.action_help : FALLBACK_ACTION_HELP,
       jsTemplate: typeof meta.js_template === 'string' && meta.js_template.trim() ? meta.js_template : FALLBACK_JS_TEMPLATE,
-      dailyBudgetOverview: meta.daily_budget_overview && typeof meta.daily_budget_overview === 'object' && !Array.isArray(meta.daily_budget_overview) ? meta.daily_budget_overview : null,
       raw: meta,
     };
     const ids = new Set(state.mods.map((m) => String(m.id)));
@@ -985,27 +910,6 @@ async function runAction(action, mod, btn) {
  * ------------------------------------------------------------------------ */
 function builtinInfo(mod) {
   const key = String(mod.builtin_key || '');
-  const qpu = state.quotaPerUnit || 1000000;
-  if (key === 'subscription_reset') {
-    return {
-      hint: '按照订阅周期（daily / weekly / monthly）自动把旧订阅的用量归零，并按成员 1 天预算恢复被自动停用的令牌（预算内恢复、预算用尽保持；管理员/无有效日预算的遗留停用恢复）。它同时服务旧订阅回退与每日封顶的令牌恢复，不负责 5 小时 / 1 个月 / 全站预算的拦截；无需额外配置项，建议保持 config 为 {}',
-      items: ['config：建议保持 {}', 'schedule_every：检查频率（秒），最短 5 秒；实际重置按订阅周期边界幂等执行'],
-    };
-  }
-  if (key === 'daily_cap') {
-    const overviewText = dailyBudgetOverviewText();
-    const qpuText = `当前 1 元 = ${formatNumber(qpu)} quota`;
-    return {
-      hint: '按成员当前 active 日订阅（与预算管理「1 天」规则同步）的 1 天预算执行：对每个启用令牌统计所属成员有效当日消费（从 max(本地自然日 00:00, 订阅 last_reset_at) 起算），达到该成员 1 天预算即停用其全部启用令牌并标记 auto_disabled=1；次日由「每日订阅重置」规则恢复。它只负责令牌自动停用，5 小时 / 1 个月 / 全站预算由请求闸门实时拦截',
-      items: [
-        `预算来源：预算管理 → 成员预算的「1 天」规则（默认 ¥50，可逐人修改；无成员规则时沿用旧日订阅）；${qpuText}。改预算后下一次请求即生效，规则在 60 秒内按新预算执行`,
-        overviewText ? `当前成员 1 天预算：${overviewText.replace(/^按成员 1 天预算执行 · /, '')}` : '当前成员 1 天预算：暂无有效日预算成员',
-        '管理员账号（role ≥ 100）豁免；无 active 订阅、每日预算 ≤ 0 的成员跳过；周/月/never 订阅由 relay 按周期预算负责，不能拿月预算当日预算',
-        'config：无需配置，可保持 {"mode": "employee_daily_budget"} 或留空 {}；旧 threshold_quota 已废弃，填写会被后端拒绝并提示到「预算管理」调整成员 1 天预算',
-        'schedule_every：检查频率（秒），最短 5 秒；默认 60 秒',
-      ],
-    };
-  }
   if (key === 'minimax_priority') {
     return {
       hint: '定时探测 MiniMax 周额度使用率：达到 threshold_percent 时把渠道 priority 设为 demote_priority，回落到阈值以下恢复 normal_priority；探测失败不改优先级并记录错误；渠道不存在、无 key 或 demo key 时会跳过且不发请求',
@@ -1027,7 +931,6 @@ function openBuiltinForm(mod) {
   const every = num(mod.schedule_every) || 60;
   const minimax = mod.builtin_key === 'minimax_priority';
   const info = builtinInfo(mod);
-  const budgetText = mod.builtin_key === 'daily_cap' ? dailyBudgetOverviewText() : '';
   const configText = JSON.stringify(cfg, null, 2);
   const body = `
     <div class="adm-form-error" role="alert" hidden></div>
@@ -1069,7 +972,6 @@ function openBuiltinForm(mod) {
     </div>
     <div class="adm-form-section">
       <div class="adm-form-section-title">规则配置 config</div>
-      ${budgetText ? `<div class="adm-notice is-info">${icon('users', 16)}<div><b>当前成员 1 天预算</b>：${esc(budgetText.replace(/^按成员 1 天预算执行 · /, ''))}。预算在「预算管理」中逐人修改（仅「1 天」预算触发自动停用；5 小时 / 1 个月 / 全站预算由请求闸门实时拦截），规则自动按最新预算执行；此处无需填写阈值</div></div>` : ''}
       <p class="field-hint">${esc(info.hint)}</p>
       <textarea id="mod-builtin-config" name="config" data-field="config" class="textarea adm-textarea-code" rows="9" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="内置规则 config JSON">${esc(configText)}</textarea>
       <p class="field-error" data-error-for="config" role="alert"></p>

@@ -23,6 +23,12 @@ from .jssandbox import JSSandboxError
 
 logger = logging.getLogger("myapi.mods.service")
 
+# v1.5.0: budget enforcement is owned by 预算管理 / the request gate.  These
+# former builtin rules are removed together with their run history on startup;
+# tokens they had auto-disabled are restored once (auto_disabled is only ever
+# set by those budget rules, never by custom token.disable actions).
+RETIRED_BUILTIN_KEYS = ("daily_cap", "subscription_reset")
+
 KIND_LABELS: Dict[str, str] = {"builtin": "内置规则", "declarative": "声明式规则", "javascript": "JS 脚本"}
 VALID_KINDS = ("declarative", "javascript")
 VALID_TRIGGERS = ("request", "schedule", "both")
@@ -90,7 +96,7 @@ CONDITION_HELP: List[Dict[str, Any]] = [
     },
     {
         "key": "quota_used_percent_gte",
-        "label": "当前订阅预算使用率 ≥ 百分比（无订阅按 0 计）",
+        "label": "当前订阅额度使用率 ≥ 百分比（无订阅按 0 计）",
         "example": '{"quota_used_percent_gte":97}',
     },
     {
@@ -755,21 +761,41 @@ get_mod_runs = list_mod_runs
 _LEGACY_STAFF_TERM = "\u5458\u5de5"
 
 def ensure_builtin_mods(db: Database) -> None:
-    """Seed the 3 builtin rules idempotently.
+    """Seed the remaining builtin rule(s) and retire the old budget rules.
 
     Matching is by ``builtin_key`` first, and an existing mod with the same
     name (user-created) is left untouched.  Existing builtin rows keep their
     runtime state (``enabled`` / ``schedule_every`` / ``last_run_at`` / ...);
-    only system-owned wording is synced.  The legacy fixed-¥50 ``daily_cap``
-    row is migrated in place to the employee-budget rule: name, description and
-    config are replaced with the new defaults while all runtime state is kept.
-    The migration is idempotent (a second call changes nothing and does not
-    bump the engine's mods revision).
+    only system-owned wording is synced.
+
+    v1.5.0 migration (idempotent): ``daily_cap`` and ``subscription_reset`` are
+    retired because budgets are enforced solely by the request gate and no
+    longer auto-disable tokens.  Their rows and run history are removed, and
+    tokens still flagged ``auto_disabled=1`` by the old budget rules are
+    restored (``status=1, auto_disabled=0``).  Custom rules named like the old
+    builtins are untouched.
     """
     now = _now()
     inserted = 0
     migrated = 0
+    retired = 0
+    restored_tokens = 0
     with db.transaction() as conn:
+        placeholders = ",".join("?" for _ in RETIRED_BUILTIN_KEYS)
+        retired_rows = conn.execute(
+            "SELECT id FROM mods WHERE builtin_key IN (%s)" % placeholders,
+            RETIRED_BUILTIN_KEYS,
+        ).fetchall()
+        for row in retired_rows:
+            mid = int(row["id"])
+            conn.execute("DELETE FROM mod_runs WHERE mod_id=?", (mid,))
+            conn.execute("DELETE FROM mods WHERE id=?", (mid,))
+            retired += 1
+        cur = conn.execute(
+            "UPDATE tokens SET status=1, auto_disabled=0, updated_at=? WHERE auto_disabled=1",
+            (now,),
+        )
+        restored_tokens = int(cur.rowcount or 0)
         for definition in builtin.BUILTIN_MODS:
             key = definition["builtin_key"]
             try:
@@ -867,10 +893,15 @@ def ensure_builtin_mods(db: Database) -> None:
                 inserted += 1
             except sqlite3.IntegrityError:
                 logger.warning("ensure_builtin_mods: concurrent insert conflict for %r; skipped", key)
-    if inserted or migrated:
+    if inserted or migrated or retired or restored_tokens:
         bump_mods_revision()
     if migrated:
         logger.info("ensure_builtin_mods: migrated %d legacy daily_cap builtin row(s)", migrated)
+    if retired or restored_tokens:
+        logger.info(
+            "ensure_builtin_mods: retired %d budget builtin rule(s) and restored %d auto-disabled token(s)",
+            retired, restored_tokens,
+        )
 
 
 # Alias name (some callers refer to seeding as seed_builtin_mods).

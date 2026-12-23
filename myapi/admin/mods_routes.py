@@ -32,7 +32,7 @@ def _mod_help() -> Dict[str, Any]:
         {"key": "hour_in / hour_range", "label": "按本地小时匹配；range 为左闭右开", "example": '{"hour_range":[9,12]}'},
         {"key": "weekday_range", "label": "按星期匹配（周一=1，周日=7）", "example": '{"weekday_range":[1,5]}'},
         {"key": "token_used_today_gte", "label": "当日已用额度 ≥ 阈值（quota）", "example": '{"token_used_today_gte":50000000}'},
-        {"key": "quota_used_percent_gte", "label": "当前预算使用率 ≥ 百分比", "example": '{"quota_used_percent_gte":95}'},
+        {"key": "quota_used_percent_gte", "label": "当前订阅额度使用率 ≥ 百分比", "example": '{"quota_used_percent_gte":95}'},
         {"key": "request_path", "label": "请求接口路径匹配", "example": '{"request_path":"/v1/messages"}'},
         {"key": "field / op / value", "label": "通用写法：field 可为 model、user、user_id、token_name、token_id、hour、weekday、request_path、channel_name、token_used_today、quota_used_percent、stream；op 支持 eq、ne、gt、gte、lt、lte、in、contains、startswith、endswith、regex",
          "example": '{"field":"model","op":"eq","value":"my-model"}'},
