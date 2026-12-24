@@ -25,6 +25,7 @@ import {
   relativeTime,
   renderAvatar,
   toast,
+  openModal,
   buildQuery,
   downloadFile,
   setGlobalLoading,
@@ -56,6 +57,7 @@ const DIMENSION_OPTIONS = [
   ['model', '模型'],
 ];
 const METRIC_TITLE = { spend: '消费趋势', calls: '调用趋势', tokens: 'Tokens 趋势' };
+const METRIC_LABEL = { spend: '消费', calls: '调用', tokens: 'Tokens' };
 const DIM_LABEL = { employee: '成员', channel: '渠道', model: '模型' };
 const PRESET_LABELS = { today: '今日', yesterday: '昨日', '7d': '近 7 天', '14d': '近 14 天', '30d': '近 30 天', month: '本月', custom: '自定义' };
 const STATUS_LABELS = { all: '全部', normal: '正常', inactive: '未活跃' };
@@ -666,6 +668,102 @@ function positionSegThumbs() {
   });
 }
 
+/* --------------------------------------------------------------------------
+ * "其他" detail (v1.5.1)
+ *
+ * Top 7 + other is an aggregation, not a truncation error.  The legend shows
+ * how many entities are folded in; clicking it (or Enter/Space) opens the
+ * per-entity breakdown returned by the backend in series[].children.
+ * ------------------------------------------------------------------------ */
+function otherCountUnit() {
+  if (state.dimension === 'channel') return '个渠道';
+  if (state.dimension === 'model') return '个模型';
+  return '人';
+}
+
+function otherCountLongUnit() {
+  if (state.dimension === 'channel') return '个渠道';
+  if (state.dimension === 'model') return '个模型';
+  return '位成员';
+}
+
+function isOtherSeries(s) {
+  return !!s && (s.is_other === true || String(s.key) === 'other');
+}
+
+function seriesChildren(s) {
+  return s && Array.isArray(s.children) ? s.children : [];
+}
+
+function displaySeriesLabel(s) {
+  const raw = String((s && (s.label || s.key)) || '');
+  if (!isOtherSeries(s)) return raw;
+  const n = Number(s.count);
+  if (!Number.isFinite(n) || n <= 0) return raw || '其他';
+  return `${raw || '其他'}（${formatNumber(n)} ${otherCountUnit()}）`;
+}
+
+/** Presentation copy of a trend: the chart tooltip/aria also says "其他（19 人）". */
+function chartTrendWithLabels(trend) {
+  const series = Array.isArray(trend && trend.series) ? trend.series : [];
+  return {
+    ...(trend || {}),
+    series: series.map((s) => (isOtherSeries(s) && seriesChildren(s).length
+      ? { ...s, label: displaySeriesLabel(s) }
+      : s)),
+  };
+}
+
+function openOtherDetail(series, trend) {
+  if (!series) return;
+  const children = seriesChildren(series).slice();
+  const metric = state.metric;
+  const metricText = METRIC_LABEL[metric] || '消费';
+  const dim = state.dimension;
+  const dimText = DIM_LABEL[dim] || '成员';
+  const unitLong = otherCountLongUnit();
+  const count = Number.isFinite(Number(series.count)) ? Number(series.count) : children.length;
+  const num = (item, key) => Number(item && item.total && item.total[key]) || 0;
+  children.sort((a, b) => (num(b, metric) - num(a, metric)) || (num(b, 'spend') - num(a, 'spend'))
+    || String(a.label || '').localeCompare(String(b.label || ''), 'zh-Hans-CN'));
+  const otherValue = num(series, metric);
+  const allValue = sumTrendTotal(trend, metric);
+  const shareAll = allValue > 0 ? (otherValue / allValue) * 100 : 0;
+  const rows = children.map((item) => {
+    const value = num(item, metric);
+    const shareOther = otherValue > 0 ? (value / otherValue) * 100 : 0;
+    const cls = (key) => (metric === key ? ' class="is-current"' : '');
+    return `<tr>
+      <td class="other-col-name"><span class="other-name-wrap"><span class="other-dot" aria-hidden="true"></span><span>${escapeHtml(String(item.label || item.key || '—'))}</span></span></td>
+      <td${cls('spend')}>${escapeHtml(formatMetricValue(num(item, 'spend'), 'spend'))}</td>
+      <td${cls('calls')}>${escapeHtml(formatMetricValue(num(item, 'calls'), 'calls'))}</td>
+      <td${cls('tokens')}>${escapeHtml(formatMetricValue(num(item, 'tokens'), 'tokens'))}</td>
+      <td class="other-col-share">${escapeHtml(formatPercent(shareOther, 1))}</td>
+    </tr>`;
+  }).join('');
+  const content = `<div class="other-detail">
+    <div class="other-detail-summary">
+      <div class="other-detail-stat"><span class="other-detail-label">合并对象</span><b>${escapeHtml(formatNumber(count))} ${escapeHtml(unitLong)}</b></div>
+      <div class="other-detail-stat"><span class="other-detail-label">合计${escapeHtml(metricText)}</span><b>${escapeHtml(formatMetricValue(otherValue, metric))}</b></div>
+      <div class="other-detail-stat"><span class="other-detail-label">占全部${escapeHtml(metricText)}</span><b>${escapeHtml(formatPercent(shareAll, 1))}</b></div>
+    </div>
+    <p class="other-detail-note">${icon('info', 14)}<span>图表最多单列前 7 项；其余 ${escapeHtml(formatNumber(count))} ${escapeHtml(unitLong)}合并为「其他」，按下表${escapeHtml(metricText)}从高到低排列，占比为占「其他」合计的比例</span></p>
+    ${children.length
+      ? `<div class="other-detail-table-wrap"><table class="other-detail-table" aria-label="其他${escapeHtml(dimText)}明细">
+          <thead><tr><th scope="col">${escapeHtml(dimText)}</th><th scope="col"${metric === 'spend' ? ' class="is-current"' : ''}>消费</th><th scope="col"${metric === 'calls' ? ' class="is-current"' : ''}>调用</th><th scope="col"${metric === 'tokens' ? ' class="is-current"' : ''}>Tokens</th><th scope="col">占其他</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>`
+      : '<div class="other-detail-empty">暂无明细数据</div>'}
+  </div>`;
+  openModal({
+    title: `其他${dimText}明细`,
+    subtitle: `共 ${formatNumber(count)} ${unitLong} · 按${metricText}排序`,
+    size: 'md',
+    content,
+    footer: '<button type="button" class="btn btn-primary btn-sm" data-modal-close>关闭</button>',
+  });
+}
+
 function renderLegend(legendEl, trend) {
   if (!legendEl) return;
   const metric = state.metric;
@@ -673,11 +771,17 @@ function renderLegend(legendEl, trend) {
   legendEl.innerHTML = series.map((s, idx) => {
     const total = s.total && Number.isFinite(Number(s.total[metric])) ? Number(s.total[metric]) : 0;
     const color = seriesColor(s, idx);
-    const label = String(s.label || s.key || '');
-    return `<span class="legend-item" role="listitem" data-series-key="${escapeHtml(String(s.key))}" title="${escapeHtml(label)} · ${escapeHtml(formatMetricValue(total, metric))}">
+    const other = isOtherSeries(s);
+    const children = seriesChildren(s);
+    const expandable = other && children.length > 0;
+    const shownLabel = displaySeriesLabel(s);
+    const count = Number.isFinite(Number(s.count)) ? Number(s.count) : children.length;
+    const title = `${shownLabel} · ${formatMetricValue(total, metric)}${expandable ? `；含 ${formatNumber(count)} ${otherCountLongUnit()}，点击查看明细` : ''}`;
+    return `<span class="legend-item${expandable ? ' is-other is-expandable' : ''}" role="listitem" data-series-key="${escapeHtml(String(s.key))}" title="${escapeHtml(title)}"${expandable ? ' tabindex="0" aria-haspopup="dialog" aria-label="查看其他明细"' : ''}>
       <span class="legend-dot" style="background:${color}" aria-hidden="true"></span>
-      <span class="legend-label">${escapeHtml(label)}</span>
+      <span class="legend-label">${escapeHtml(shownLabel)}</span>
       <span class="legend-value">${escapeHtml(formatMetricValue(total, metric))}</span>
+      ${expandable ? `<span class="legend-open" aria-hidden="true">${icon('chevron-down', 11)}</span>` : ''}
     </span>`;
   }).join('');
   legendEl.classList.remove('has-active');
@@ -693,6 +797,19 @@ function renderLegend(legendEl, trend) {
       item.classList.remove('is-active');
       if (mainChart) mainChart.highlightSeries(null);
     });
+    if (item.classList.contains('is-expandable')) {
+      const source = series.find((s) => String(s.key) === key);
+      const open = () => {
+        legendEl.classList.remove('has-active');
+        legendEl.querySelectorAll('.legend-item').forEach((other) => other.classList.remove('is-active'));
+        if (mainChart) mainChart.highlightSeries(null);
+        openOtherDetail(source, trend);
+      };
+      item.addEventListener('click', open);
+      item.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+      });
+    }
   });
 }
 
@@ -715,9 +832,11 @@ function updateChart({ animate = true } = {}) {
     hintEl.hidden = !hasData;
     const hintText = hintEl.querySelector('span');
     if (hintText) {
-      hintText.textContent = hourly
+      const otherSeries = (trend.series || []).find((s) => isOtherSeries(s) && seriesChildren(s).length);
+      const otherHint = otherSeries ? `；点击「其他」查看${DIM_LABEL[state.dimension] || '成员'}明细` : '';
+      hintText.textContent = (hourly
         ? '悬停柱体查看每小时明细；聚焦图表后可用方向键切换小时'
-        : '悬停柱体查看每日明细；聚焦图表后可用方向键切换日期';
+        : '悬停柱体查看每日明细；聚焦图表后可用方向键切换日期') + otherHint;
     }
   }
   // Keep the segmented controls in sync with state on every update path
@@ -739,7 +858,7 @@ function updateChart({ animate = true } = {}) {
   if (hasData) {
     host.hidden = false;
     if (emptyEl) emptyEl.hidden = true;
-    if (mainChart) mainChart.setData(trend, { metric: state.metric, animate });
+    if (mainChart) mainChart.setData(chartTrendWithLabels(trend), { metric: state.metric, animate });
     legendEl.hidden = false;
     renderLegend(legendEl, trend);
   } else {

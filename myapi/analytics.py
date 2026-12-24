@@ -1307,15 +1307,31 @@ def _build_trend_dimension(
         })
     if rest_keys:
         other = {"spend_q": 0, "calls": 0, "tokens": 0}
+        children: List[Dict[str, Any]] = []
         for key in rest_keys:
             other["spend_q"] += totals[key]["spend_q"]
             other["calls"] += totals[key]["calls"]
             other["tokens"] += totals[key]["tokens"]
+            children.append({
+                "key": key,
+                "label": labels.get(key, key),
+                "total": {
+                    "spend": _yuan(totals[key]["spend_q"], quota_per_unit),
+                    "calls": totals[key]["calls"],
+                    "tokens": totals[key]["tokens"],
+                },
+            })
         series.append({
             "key": "other",
             "label": "其他",
             "color": -1,
             "is_other": True,
+            # v1.5.1: make the folded group explainable/inspectable.  `count` is
+            # the number of entities folded into "其他"; `children` lists each
+            # one (same order as the Top-N ranking: spend desc, calls, tokens,
+            # label) so the dashboard can show a breakdown on click.
+            "count": len(rest_keys),
+            "children": children,
             "total": {
                 "spend": _yuan(other["spend_q"], quota_per_unit),
                 "calls": other["calls"],
