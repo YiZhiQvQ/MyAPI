@@ -33,6 +33,7 @@ from .endpoints import ANTHROPIC_PATH, OPENAI_PATH
 from .protocol_errors import (
     concurrency_error_response,
     error_response,
+    maintenance_error_response,
 )
 from .security import apply_security_headers
 
@@ -79,6 +80,39 @@ class ConcurrencyMiddleware:
             await self.app(scope, receive, send)
             return
 
+        # v1.6.0: database-maintenance gate.  It runs BEFORE authentication and
+        # concurrency slot acquisition, so requests that wait for a maintenance
+        # job do not hold a slot and are not counted in ``in_flight`` (the
+        # maintenance worker uses in_flight to decide whether the exclusive
+        # VACUUM is safe; counting waiters there would deadlock that decision).
+        maint = getattr(state, "maintenance", None)
+
+        def _paused() -> bool:
+            return maint is not None and bool(getattr(maint, "relay_paused", False))
+
+        async def _wait_for_maintenance() -> bool:
+            """Wait (holding no lease) while a maintenance job pauses traffic."""
+            if not _paused():
+                return True
+            try:
+                return bool(await maint.wait_for_relay_slot())
+            except Exception:
+                logger.debug("maintenance gate wait failed; continuing", exc_info=True)
+                return True
+
+        def _maintenance_busy_response():
+            try:
+                retry = int(max(1, round(float(getattr(maint, "relay_wait_timeout", 90)) / 6.0)))
+            except Exception:
+                retry = 15
+            response = maintenance_error_response(protocol, request_id, retry_after=min(30, retry))
+            apply_security_headers(response.headers, no_store=True)
+            return response
+
+        if not await _wait_for_maintenance():
+            await _maintenance_busy_response()(scope, receive, send)
+            return
+
         raw_key = ""
         try:
             raw_key = auth.extract_api_key(Headers(scope=scope))
@@ -102,7 +136,25 @@ class ConcurrencyMiddleware:
         token = auth_info.get("token") or {}
         try:
             token_id = int(token["id"]) if token.get("id") is not None else None
-            lease = await gate.acquire(token_id)
+            lease = None
+            while True:
+                # Re-check after authentication: maintenance may have started
+                # while the API key was being verified.  Wait without a lease.
+                if not await _wait_for_maintenance():
+                    await _maintenance_busy_response()(scope, receive, send)
+                    return
+                lease = await gate.acquire(token_id)
+                if not _paused():
+                    break
+                # The pause was set between the check above and acquiring the
+                # lease.  Give the slot back (so in_flight reflects only
+                # requests actually inside the relay handler), wait for the job
+                # to finish, then retry admission.
+                try:
+                    lease.release()
+                except Exception:
+                    logger.exception("failed to release concurrency slot for %s", request_id)
+                lease = None
         except ConcurrencyLimitExceeded as exc:
             response = concurrency_error_response(protocol, request_id, exc)
             apply_security_headers(response.headers, no_store=True)

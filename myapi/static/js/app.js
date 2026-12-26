@@ -3,7 +3,8 @@
  * Shell, auth boot, hash router and lazy page loading.
  *
  * Routes: #/overview (default) · #/employees · #/logs · #/tokens
- *         #/models · #/channels · #/mods · #/settings · #/upgrade · #/docs
+ *         #/models · #/channels · #/mods · #/settings · #/maintenance
+ *         #/upgrade · #/docs
  * Every page module exports:  export async function render(container, ctx)
  * and optionally:            export function destroy()
  * ctx = { user, route, navigate(hash), refreshShell(), openEmployeeUsage(id) }
@@ -34,6 +35,7 @@ const ROUTES = [
   { key: 'channels', label: '渠道管理', icon: 'route', group: 'routing', file: './channels.js', admin: true },
   { key: 'mods', label: '规则中心', icon: 'shield', group: 'routing', file: './mods.js', admin: true },
   { key: 'settings', label: '系统设置', icon: 'settings', group: 'system', file: './settings.js', admin: true },
+  { key: 'maintenance', label: '数据维护', icon: 'database', group: 'system', file: './maintenance.js', admin: true },
   { key: 'upgrade', label: '系统升级', icon: 'refresh', group: 'system', file: './upgrade.js', admin: true },
   { key: 'docs', label: '使用文档', icon: 'file-text', group: 'system', file: './docs.js', admin: true },
 ];

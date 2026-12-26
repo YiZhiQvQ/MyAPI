@@ -28,6 +28,7 @@ from .concurrency_middleware import ConcurrencyMiddleware
 from .db import Database, get_option, init_database
 from .errors import install_error_handlers
 from .health import build_health
+from .maintenance import MaintenanceManager
 from .relay import create_relay_router
 from .request_scope import install_request_scope
 from .security import SECURITY_HEADERS, apply_security_headers
@@ -307,11 +308,27 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         app.state.mod_engine = engine
         app.state.mod_scheduler = scheduler
         scheduler_enabled = bool(getattr(settings, "scheduler_enabled", True))
+        # v1.6.0: storage maintenance manager (retention / compaction / vacuum).
+        # The background daily auto-run follows the scheduler switch so tests
+        # and deployments with the scheduler disabled never clean up on their own.
+        app.state.maintenance = MaintenanceManager(
+            db,
+            settings.data_dir,
+            inflight_provider=lambda: int(
+                (app.state.concurrency_gate.stats() or {}).get("in_flight") or 0
+            )
+            if getattr(app.state, "concurrency_gate", None) is not None
+            else 0,
+        )
         if scheduler_enabled:
             try:
                 await scheduler.start()
             except Exception:
                 logger.exception("Failed to start mod scheduler")
+            try:
+                app.state.maintenance.start_auto()
+            except Exception:
+                logger.exception("Failed to start auto maintenance")
         app.state.ready = True
         logger.info(
             "MyAPI %s started (db=%s, scheduler=%s)", __version__, settings.db_path,
@@ -325,6 +342,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 await scheduler.stop()
             except Exception:
                 logger.exception("Error stopping mod scheduler")
+            try:
+                await app.state.maintenance.stop_auto()
+            except Exception:
+                logger.exception("Error stopping maintenance task")
+            try:
+                app.state.maintenance.wait_idle(8.0)
+            except Exception:
+                pass
             try:
                 await client.aclose()
             except Exception:

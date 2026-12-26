@@ -69,6 +69,13 @@ class Database:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 10000")
         conn.execute("PRAGMA synchronous = NORMAL")
+        # v1.6.0: keep the -wal sidecar from lingering at its high-water mark
+        # after a checkpoint (it is truncated on the next checkpoint once the
+        # limit is exceeded).  Maintenance also runs wal_checkpoint(TRUNCATE).
+        try:
+            conn.execute("PRAGMA journal_size_limit = 67108864")
+        except Exception:  # pragma: no cover - old sqlite fallback
+            pass
         if cache_size_kb:
             # Request-scoped connections are held for the whole request (and a
             # long stream); keep each connection's page cache small so a burst
@@ -165,6 +172,16 @@ class Database:
         sql = path.read_text(encoding="utf-8")
         conn, owned = self._acquire()
         try:
+            # New databases start in incremental auto-vacuum mode so later
+            # retention deletes can release pages without a full VACUUM.  On an
+            # existing DB this pragma only takes effect after the next VACUUM
+            # (the maintenance job performs that one-time conversion).  It must
+            # be set *before* the first table (and before WAL creates the file)
+            # for SQLite to pick it up on a brand-new database.
+            try:
+                conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+            except Exception:  # pragma: no cover - old sqlite fallback
+                pass
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(sql)
             # executescript may reset pragmas; ensure WAL persisted.

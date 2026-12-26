@@ -203,6 +203,27 @@ def concurrency_error_response(
     )
 
 
+def maintenance_error_response(
+    protocol: str, request_id: str, retry_after: int = 10
+) -> JSONResponse:
+    """Protocol-native 503 while a database maintenance job holds the relay gate.
+
+    New relay requests wait in the handler for the (short) maintenance window to
+    finish; only when it outlasts that wait do they get this retryable 503.
+    """
+    wait = max(1, int(retry_after or 10))
+    message = "系统正在执行数据库维护，请约 %d 秒后重试" % wait
+    return error_response(
+        protocol,
+        503,
+        message,
+        "maintenance_in_progress",
+        error_type="overloaded_error" if protocol == "anthropic" else "server_error",
+        request_id=request_id,
+        headers={"Retry-After": str(wait)},
+    )
+
+
 __all__ = [
     "anthropic_error_type",
     "openai_error_type",
@@ -212,4 +233,5 @@ __all__ = [
     "token_monthly_budget_error_response",
     "budget_rule_error_response",
     "concurrency_error_response",
+    "maintenance_error_response",
 ]

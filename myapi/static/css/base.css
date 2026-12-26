@@ -257,6 +257,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .nav-link[data-route="channels"] .icon { transform: translate(0.00px, 0.00px) scale(0.968); }
 .nav-link[data-route="mods"] .icon { transform: translate(0.00px, 0.00px) scale(1.034); }
 .nav-link[data-route="settings"] .icon { transform: translate(0.00px, 0.00px) scale(1.137); }
+.nav-link[data-route="maintenance"] .icon { transform: translate(0.00px, 0.00px) scale(0.989); }
 .nav-link[data-route="upgrade"] .icon { transform: translate(0.00px, 0.00px) scale(1.134); }
 .nav-link[data-route="docs"] .icon { transform: translate(0.00px, 0.00px) scale(1.011); }
 .nav-link:hover { background: var(--card-3); color: var(--text); }
@@ -264,12 +265,12 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .nav-link.is-active { background: var(--blue-active); color: var(--blue); font-weight: 500; }
 .nav-link.is-active .icon { color: var(--blue); }
 .nav-link-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Short desktop viewports (e.g. 1366×768): tighten rhythm slightly so all
- * 11 items and the account footer remain visible without a nav scrollbar. */
-@media (max-height: 800px) and (min-width: 769px) {
-  .nav-label { padding: 6px 10px 1px; }
-  .nav-group + .nav-group { margin-top: 6px; }
-  .nav-link { height: 38px; margin: 1px 0; }
+/* Short desktop viewports (1440×805, 1366×768 etc.): tighten rhythm so all
+ * 12 items and the account footer remain visible without a nav scrollbar. */
+@media (max-height: 840px) and (min-width: 769px) {
+  .nav-link { height: 37px; margin: 1px 0; }
+  .nav-label { padding: 5px 10px 1px; }
+  .nav-group + .nav-group { margin-top: 5px; }
 }
 .nav-link-badge {
   margin-left: auto;
