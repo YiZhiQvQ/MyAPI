@@ -11,10 +11,13 @@ import csv
 import io
 import logging
 import math
+import re
 import time
+import zipfile
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from xml.sax.saxutils import escape
 
 from . import tombstones
 from .auth import get_budget_state, mask_key
@@ -418,22 +421,35 @@ def resolve_range(
     tz_offset = get_timezone_offset(db)
     current = int(now) if now else now_ts()
     today = ts_to_date(current, tz_offset)
+    first_this = date(today.year, today.month, 1)
+    prev_last = add_days(first_this, -1)
+    prev_first = date(prev_last.year, prev_last.month, 1)
     start_raw = (params.get("start") or "").strip()
     end_raw = (params.get("end") or "").strip()
     preset_raw = str(params.get("preset") or "").strip().lower()
     try:
-        if preset_raw in ("today", "yesterday") and not start_raw and not end_raw:
-            # Convenience for API callers: a bare preset picks the single local
-            # day.  Explicit start/end always win (the dashboard sends both).
-            end = today if preset_raw == "today" else add_days(today, -1)
-            start = end
+        # date.fromisoformat on Python 3.11+ also accepts compact (20261101) and
+        # ISO-week (2026-W45-1) forms; require YYYY-MM-DD so behavior matches 3.8.
+        def _parse_ymd(text: str) -> date:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(text)):
+                raise ValueError("expected YYYY-MM-DD")
+            return date.fromisoformat(text)
+
+        if preset_raw in ("today", "yesterday", "last_month") and not start_raw and not end_raw:
+            # Convenience for API callers: a bare preset picks today/yesterday
+            # or the previous calendar month.  Explicit start/end always win.
+            if preset_raw == "last_month":
+                start, end = prev_first, prev_last
+            else:
+                end = today if preset_raw == "today" else add_days(today, -1)
+                start = end
         else:
-            end = date.fromisoformat(end_raw) if end_raw else today
+            end = _parse_ymd(end_raw) if end_raw else today
             if start_raw:
-                start = date.fromisoformat(start_raw)
+                start = _parse_ymd(start_raw)
             else:
                 start = add_days(end, -(default_days - 1))
-    except ValueError:
+    except (ValueError, OverflowError):
         raise AnalyticsError("日期格式应为 YYYY-MM-DD")
     if start > end:
         raise AnalyticsError("开始日期不能晚于结束日期")
@@ -442,9 +458,17 @@ def resolve_range(
         raise AnalyticsError("日期范围最多支持 %d 天" % max_days)
     if days < 1:
         raise AnalyticsError("日期范围无效")
-    prev_end = add_days(start, -1)
-    prev_start = add_days(prev_end, -(days - 1))
-    granularity = "hour" if days == 1 else "day"
+    try:
+        prev_end = add_days(start, -1)
+        prev_start = add_days(prev_end, -(days - 1))
+        granularity = "hour" if days == 1 else "day"
+        start_ts = date_to_start_ts(start, tz_offset)
+        end_ts = date_to_start_ts(add_days(end, 1), tz_offset)
+        prev_start_ts = date_to_start_ts(prev_start, tz_offset)
+        prev_end_ts = date_to_start_ts(add_days(prev_end, 1), tz_offset)
+    except (ValueError, OverflowError, OSError):
+        # e.g. start=0001-01-01 (prev day underflows) or end=9999-12-31 (end+1 overflows).
+        raise AnalyticsError("日期超出支持范围（请使用 1970-01-01 至 9999-12-30 之间的日期）")
     if days == 1:
         # Single-day detection comes first: on the 1st of a month "today" is
         # also a one-day month-to-date range, and "yesterday" can fall in the
@@ -457,7 +481,9 @@ def resolve_range(
             preset = "custom"
     else:
         preset = "custom"
-        if end == today:
+        if start == prev_first and end == prev_last:
+            preset = "last_month"
+        elif end == today:
             # "This month" wins over fixed-length presets: on the 7th/14th/30th the
             # month-to-date range has exactly 7/14/30 days but is still "month".
             if start == date(today.year, today.month, 1):
@@ -475,12 +501,12 @@ def resolve_range(
         "end_str": format_date(end),
         "days": days,
         "granularity": granularity,
-        "start_ts": date_to_start_ts(start, tz_offset),
-        "end_ts": date_to_start_ts(add_days(end, 1), tz_offset),
+        "start_ts": start_ts,
+        "end_ts": end_ts,
         "prev_start": format_date(prev_start),
         "prev_end": format_date(prev_end),
-        "prev_start_ts": date_to_start_ts(prev_start, tz_offset),
-        "prev_end_ts": date_to_start_ts(add_days(prev_end, 1), tz_offset),
+        "prev_start_ts": prev_start_ts,
+        "prev_end_ts": prev_end_ts,
         "preset": preset,
         "today": today,
         "today_str": format_date(today),
@@ -2325,3 +2351,392 @@ def export_logs_csv(
     stamp = time.strftime("%Y%m%d-%H%M", time.localtime())
     filename = "myapi-logs-%s.csv" % stamp
     return _csv_bytes(header, out_rows), filename
+
+
+# ---------------------------------------------------------------------------
+# Member usage export (.xlsx, standard library only)
+# ---------------------------------------------------------------------------
+
+_XLSX_XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+
+
+def build_member_usage_summary(
+    db: Database, params: Dict[str, Any], now: Optional[int] = None
+) -> Dict[str, Any]:
+    """Per-member usage for the selected range, sorted by spend descending.
+
+    Only members with at least one matching log call (``calls > 0``) appear.
+    All ``share`` and ``success_rate`` values (both per row and in ``summary``)
+    are 0..1 ratios (for ``0.0%`` spreadsheet formatting or ``* 100`` display).
+    """
+    ctx = _prepare_dashboard(db, params, now=now)
+    rng = ctx["rng"]
+    filters = ctx["filters"]
+    scope = ctx["scope"]
+    tz_offset = ctx["tz_offset"]
+    qpu = ctx["qpu"]
+    user_map = _user_map(scope)
+    scope_ids = [int(u["id"]) for u in scope]
+    where, where_params = _log_where(
+        scope_ids, rng["start_ts"], rng["end_ts"],
+        token_id=filters["token_id"], channel_id=filters["channel_id"], model=filters["model"],
+    )
+    agg_rows: List[Dict[str, Any]] = []
+    if where is not None:
+        agg_rows = db.query(
+            "SELECT l.user_id AS uid, COUNT(*) AS calls, "
+            "COALESCE(SUM(CASE WHEN l.status=1 THEN 1 ELSE 0 END),0) AS success_calls, "
+            "COALESCE(SUM(l.quota),0) AS spend_q, COALESCE(SUM(l.prompt_tokens),0) AS prompt_tokens, "
+            "COALESCE(SUM(l.completion_tokens),0) AS completion_tokens, "
+            "COALESCE(SUM(l.cache_read_tokens),0) AS cache_read_tokens, "
+            "MAX(l.created_at) AS last_active_at FROM logs l WHERE " + where + " GROUP BY l.user_id",
+            where_params,
+        )
+
+    normalized: List[Tuple[int, int, int, int, int, Optional[int]]] = []
+    for r in agg_rows:
+        calls = int(r.get("calls") or 0)
+        if calls <= 0:
+            continue
+        uid = int(r["uid"])
+        spend_q = int(r.get("spend_q") or 0)
+        success_calls = int(r.get("success_calls") or 0)
+        tokens = (
+            int(r.get("prompt_tokens") or 0)
+            + int(r.get("completion_tokens") or 0)
+            + int(r.get("cache_read_tokens") or 0)
+        )
+        raw_last = r.get("last_active_at")
+        last_ts = int(raw_last) if raw_last is not None else None
+        normalized.append((spend_q, calls, success_calls, tokens, uid, last_ts))
+
+    normalized.sort(key=lambda item: (-item[0], -item[1], item[4]))
+
+    total_spend_q = sum(item[0] for item in normalized)
+    total_calls = sum(item[1] for item in normalized)
+    total_success = sum(item[2] for item in normalized)
+    total_tokens = sum(item[3] for item in normalized)
+
+    rows: List[Dict[str, Any]] = []
+    for rank, (spend_q, calls, success_calls, tokens, uid, last_ts) in enumerate(normalized, start=1):
+        user = user_map.get(uid) or {"id": uid, "username": "", "display_name": ""}
+        rows.append({
+            "rank": rank,
+            "id": uid,
+            "display_name": _display_name(user),
+            "username": user.get("username") or "",
+            "spend": _yuan(spend_q, qpu),
+            "share": (spend_q / float(total_spend_q) if total_spend_q > 0 else 0.0),
+            "calls": calls,
+            "success_calls": success_calls,
+            "tokens": tokens,
+            "success_rate": (round(success_calls / float(calls), 6) if calls else 0.0),
+            "last_active_at": last_ts,
+            "last_active_text": (
+                format_local(last_ts, tz_offset, "%Y-%m-%d %H:%M:%S") if last_ts else ""
+            ),
+        })
+
+    return {
+        "range": _public_range(rng),
+        "timezone_offset": tz_offset,
+        "currency": "CNY",
+        "count": len(rows),
+        "summary": {
+            "spend": _yuan(total_spend_q, qpu),
+            "share": (1.0 if total_spend_q > 0 else 0.0),
+            "calls": total_calls,
+            "tokens": total_tokens,
+            "success_rate": (round(total_success / float(total_calls), 6) if total_calls else 0.0),
+        },
+        "rows": rows,
+    }
+
+
+def _xlsx_xml_text(value: Any) -> str:
+    """Strip XML 1.0-illegal code points, then escape & < > "."""
+    raw = "" if value is None else str(value)
+    kept: List[str] = []
+    for ch in raw:
+        code = ord(ch)
+        if (
+            code in (0x9, 0xA, 0xD)
+            or 0x20 <= code <= 0xD7FF
+            or 0xE000 <= code <= 0xFFFD
+            or 0x10000 <= code <= 0x10FFFF
+        ):
+            kept.append(ch)
+    return escape("".join(kept), {'"': "&quot;"})
+
+
+def _xlsx_col_letter(index: int) -> str:
+    letters = ""
+    while index > 0:
+        index, rem = divmod(index - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def _xlsx_inline_cell(ref: str, style: int, value: Any) -> str:
+    return (
+        '<c r="%s" s="%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>'
+        % (ref, int(style), _xlsx_xml_text(value))
+    )
+
+
+def _xlsx_number_cell(ref: str, style: int, value: Any) -> str:
+    if isinstance(value, int):
+        text = str(value)
+    else:
+        num = float(value or 0)
+        if not math.isfinite(num):
+            num = 0.0
+        text = repr(num)
+    return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, int(style), text)
+
+
+def _xlsx_styles_xml() -> str:
+    num_fmts = [
+        '<numFmt numFmtId="164" formatCode="#,##0.00"/>',
+        '<numFmt numFmtId="165" formatCode="0.0%"/>',
+    ]
+    font_base = '<color rgb="FF1F2937"/><name val="Calibri"/><family val="2"/>'
+    fonts = [
+        "<font><sz val=\"11\"/>%s</font>" % font_base,
+        '<font><b/><sz val="16"/><color rgb="FF111827"/><name val="Calibri"/><family val="2"/></font>',
+        '<font><sz val="10.5"/><color rgb="FF6B7280"/><name val="Calibri"/><family val="2"/></font>',
+        '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>',
+        '<font><b/><sz val="11"/><color rgb="FF111827"/><name val="Calibri"/><family val="2"/></font>',
+    ]
+    fills = [
+        '<fill><patternFill patternType="none"/></fill>',
+        '<fill><patternFill patternType="gray125"/></fill>',
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF2F5BFF"/><bgColor indexed="64"/></patternFill></fill>',
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/><bgColor indexed="64"/></patternFill></fill>',
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/><bgColor indexed="64"/></patternFill></fill>',
+    ]
+    borders = [
+        "<border><left/><right/><top/><bottom/><diagonal/></border>",
+        '<border><left/><right/><top style="thin"><color rgb="FF94A3B8"/></top><bottom/><diagonal/></border>',
+    ]
+    cell_style_xfs = [
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>',
+    ]
+
+    def xf(
+        num_fmt: int = 0,
+        font: int = 0,
+        fill: int = 0,
+        border: int = 0,
+        align: str = "",
+    ) -> str:
+        attrs = 'numFmtId="%d" fontId="%d" fillId="%d" borderId="%d" xfId="0"' % (
+            num_fmt, font, fill, border,
+        )
+        flags = []
+        if num_fmt:
+            flags.append('applyNumberFormat="1"')
+        if font:
+            flags.append('applyFont="1"')
+        if fill:
+            flags.append('applyFill="1"')
+        if border:
+            flags.append('applyBorder="1"')
+        body = ""
+        if align:
+            flags.append('applyAlignment="1"')
+            body = '<alignment horizontal="%s" vertical="center"/>' % align
+        return "<xf %s %s>%s</xf>" % (attrs, " ".join(flags), body) if body else "<xf %s %s/>" % (
+            attrs, " ".join(flags)
+        )
+
+    # Fixed indices (referenced by _xlsx_sheet_xml):
+    # 0 default, 1 title, 2 subtitle, 3 header-left, 4 header-right,
+    # 5/6 int even/odd, 7/8 text even/odd, 9/10 yuan even/odd, 11/12 pct even/odd,
+    # 13 total-text, 14 total-yuan, 15 total-pct, 16 total-int.
+    xfs = [
+        xf(),                                                   # 0
+        xf(font=1, align="left"),                               # 1
+        xf(font=2, align="left"),                               # 2
+        xf(font=3, fill=2, align="left"),                       # 3
+        xf(font=3, fill=2, align="right"),                      # 4
+        xf(num_fmt=3, align="right"),                           # 5
+        xf(num_fmt=3, fill=3, align="right"),                   # 6
+        xf(align="left"),                                       # 7
+        xf(fill=3, align="left"),                               # 8
+        xf(num_fmt=164, align="right"),                         # 9
+        xf(num_fmt=164, fill=3, align="right"),                 # 10
+        xf(num_fmt=165, align="right"),                         # 11
+        xf(num_fmt=165, fill=3, align="right"),                 # 12
+        xf(font=4, fill=4, border=1, align="left"),             # 13
+        xf(num_fmt=164, font=4, fill=4, border=1, align="right"),  # 14
+        xf(num_fmt=165, font=4, fill=4, border=1, align="right"),  # 15
+        xf(num_fmt=3, font=4, fill=4, border=1, align="right"),    # 16
+    ]
+
+    return (
+        _XLSX_XML_DECL
+        + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<numFmts count="%d">%s</numFmts>' % (len(num_fmts), "".join(num_fmts))
+        + '<fonts count="%d">%s</fonts>' % (len(fonts), "".join(fonts))
+        + '<fills count="%d">%s</fills>' % (len(fills), "".join(fills))
+        + '<borders count="%d">%s</borders>' % (len(borders), "".join(borders))
+        + '<cellStyleXfs count="%d">%s</cellStyleXfs>' % (len(cell_style_xfs), "".join(cell_style_xfs))
+        + '<cellXfs count="%d">%s</cellXfs>' % (len(xfs), "".join(xfs))
+        + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+        + '<dxfs count="0"/>'
+        + '<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>'
+        + "</styleSheet>"
+    )
+
+
+def _xlsx_sheet_xml(summary_data: Dict[str, Any]) -> str:
+    rng = summary_data["range"]
+    data_rows = summary_data["rows"]
+    count = len(data_rows)
+    last_row = count + 5
+    filter_end = max(4, 4 + count)
+
+    widths = [8, 24, 18, 16, 12, 14, 18, 12, 22]
+    cols_xml = "<cols>" + "".join(
+        '<col min="%d" max="%d" width="%d" customWidth="1"/>' % (i, i, w)
+        for i, w in enumerate(widths, start=1)
+    ) + "</cols>"
+
+    headers = [
+        "排名", "成员", "用户名", "消费金额(元)", "消费占比",
+        "调用次数", "Tokens 合计", "成功率", "范围内最后调用",
+    ]
+    header_cells = []
+    for idx, title in enumerate(headers, start=1):
+        style = 4 if idx in (1, 4, 5, 6, 7, 8) else 3
+        header_cells.append(_xlsx_inline_cell("%s4" % _xlsx_col_letter(idx), style, title))
+
+    xml_rows: List[str] = [
+        '<row r="1" ht="28" customHeight="1">%s</row>' % _xlsx_inline_cell("A1", 1, "成员用量排行"),
+        '<row r="2" ht="20" customHeight="1">%s</row>' % _xlsx_inline_cell(
+            "A2", 2,
+            "时间范围：%s 至 %s · 仅含有调用记录成员 · 按消费从高到低排序"
+            % (rng["start"], rng["end"]),
+        ),
+        '<row r="3" ht="8" customHeight="1"/>',
+        '<row r="4" ht="24" customHeight="1">%s</row>' % "".join(header_cells),
+    ]
+
+    for offset, item in enumerate(data_rows):
+        row_num = 5 + offset
+        odd = offset % 2 == 1
+        int_s = 6 if odd else 5
+        txt_s = 8 if odd else 7
+        yuan_s = 10 if odd else 9
+        pct_s = 12 if odd else 11
+        cells = [
+            _xlsx_number_cell("A%d" % row_num, int_s, int(item["rank"])),
+            _xlsx_inline_cell("B%d" % row_num, txt_s, item["display_name"]),
+            _xlsx_inline_cell("C%d" % row_num, txt_s, item["username"]),
+            _xlsx_number_cell("D%d" % row_num, yuan_s, item["spend"]),
+            _xlsx_number_cell("E%d" % row_num, pct_s, item["share"]),
+            _xlsx_number_cell("F%d" % row_num, int_s, int(item["calls"])),
+            _xlsx_number_cell("G%d" % row_num, int_s, int(item["tokens"])),
+            _xlsx_number_cell("H%d" % row_num, pct_s, item["success_rate"]),
+            _xlsx_inline_cell("I%d" % row_num, txt_s, item["last_active_text"]),
+        ]
+        xml_rows.append(
+            '<row r="%d" ht="20" customHeight="1">%s</row>' % (row_num, "".join(cells))
+        )
+
+    summary = summary_data["summary"]
+    total_calls = int(summary["calls"] or 0)
+    total_ratio = float(summary.get("success_rate") or 0.0)
+    share_total = float(summary.get("share") or 0.0)
+    total_cells = [
+        '<c r="A%d" s="13"/>' % last_row,
+        _xlsx_inline_cell("B%d" % last_row, 13, "合计（%d 人）" % int(summary_data["count"])),
+        '<c r="C%d" s="13"/>' % last_row,
+        _xlsx_number_cell("D%d" % last_row, 14, summary["spend"]),
+        _xlsx_number_cell("E%d" % last_row, 15, share_total),
+        _xlsx_number_cell("F%d" % last_row, 16, total_calls),
+        _xlsx_number_cell("G%d" % last_row, 16, int(summary["tokens"] or 0)),
+        _xlsx_number_cell("H%d" % last_row, 15, total_ratio),
+        '<c r="I%d" s="13"/>' % last_row,
+    ]
+    xml_rows.append(
+        '<row r="%d" ht="20" customHeight="1">%s</row>' % (last_row, "".join(total_cells))
+    )
+
+    return (
+        _XLSX_XML_DECL
+        + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        + '<dimension ref="A1:I%d"/>' % last_row
+        + '<sheetViews><sheetView workbookViewId="0">'
+        '<pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/>'
+        "</sheetView></sheetViews>"
+        + '<sheetFormatPr defaultRowHeight="18"/>'
+        + cols_xml
+        + "<sheetData>%s</sheetData>" % "".join(xml_rows)
+        + '<autoFilter ref="A4:I%d"/>' % filter_end
+        + '<mergeCells count="2"><mergeCell ref="A1:I1"/><mergeCell ref="A2:I2"/></mergeCells>'
+        + '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
+        + "</worksheet>"
+    )
+
+
+def _xlsx_package_files(sheet_xml: str, styles_xml: str) -> List[Tuple[str, bytes]]:
+    content_types = (
+        _XLSX_XML_DECL
+        + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        _XLSX_XML_DECL
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+    workbook = (
+        _XLSX_XML_DECL
+        + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="%s" sheetId="1" r:id="rId1"/></sheets></workbook>' % _xlsx_xml_text("成员用量")
+    )
+    workbook_rels = (
+        _XLSX_XML_DECL
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        "</Relationships>"
+    )
+    return [
+        ("[Content_Types].xml", content_types.encode("utf-8")),
+        ("_rels/.rels", root_rels.encode("utf-8")),
+        ("xl/workbook.xml", workbook.encode("utf-8")),
+        ("xl/_rels/workbook.xml.rels", workbook_rels.encode("utf-8")),
+        ("xl/styles.xml", styles_xml.encode("utf-8")),
+        ("xl/worksheets/sheet1.xml", sheet_xml.encode("utf-8")),
+    ]
+
+
+def export_member_usage_xlsx(
+    db: Database, params: Dict[str, Any], now: Optional[int] = None
+) -> Tuple[bytes, str]:
+    summary_data = build_member_usage_summary(db, params, now=now)
+    entries = _xlsx_package_files(
+        _xlsx_sheet_xml(summary_data), _xlsx_styles_xml()
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, payload in entries:
+            info = zipfile.ZipInfo(filename=name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o600 << 16
+            zf.writestr(info, payload)
+    rng = summary_data["range"]
+    filename = "myapi-member-usage-%s_%s.xlsx" % (rng["start"], rng["end"])
+    return buf.getvalue(), filename

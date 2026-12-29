@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from typing import Any, Dict
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
 
 from .. import analytics
 from ..auth import get_current_admin
@@ -65,6 +67,36 @@ def dashboard_export(
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": 'attachment; filename="%s"' % filename,
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/dashboard/member-usage/export")
+def member_usage_export(
+    request: Request,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+) -> Any:
+    db: Database = request.app.state.db
+    fmt = str(request.query_params.get("format") or "").strip().lower()
+    if fmt == "json":
+        # Same summary payload the .xlsx workbook is built from (used by PNG export
+        # so Excel and PNG always have identical row order, numbers and totals).
+        data = _run(analytics.build_member_usage_summary, db, _query(request))
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+    if fmt not in ("", "xlsx"):
+        raise ApiError(400, "不支持的导出格式（仅支持 xlsx）", "invalid_request")
+    content, ascii_name = _run(analytics.export_member_usage_xlsx, db, _query(request))
+    date_part = ascii_name[len("myapi-member-usage-"):]
+    utf8_name = "成员用量-%s" % date_part
+    disposition = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
+        ascii_name, quote(utf8_name),
+    )
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": disposition,
             "Cache-Control": "no-store",
         },
     )

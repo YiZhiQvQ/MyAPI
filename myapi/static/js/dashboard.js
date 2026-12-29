@@ -38,6 +38,7 @@ import {
   formatMetricValue,
   seriesColor,
 } from './charts.js';
+import { BRAND } from './brand.js';
 
 /* --------------------------------------------------------------------------
  * Constants
@@ -59,9 +60,10 @@ const DIMENSION_OPTIONS = [
 const METRIC_TITLE = { spend: '消费趋势', calls: '调用趋势', tokens: 'Tokens 趋势' };
 const METRIC_LABEL = { spend: '消费', calls: '调用', tokens: 'Tokens' };
 const DIM_LABEL = { employee: '成员', channel: '渠道', model: '模型' };
-const PRESET_LABELS = { today: '今日', yesterday: '昨日', '7d': '近 7 天', '14d': '近 14 天', '30d': '近 30 天', month: '本月', custom: '自定义' };
+const PRESET_LABELS = { today: '今日', yesterday: '昨日', '7d': '近 7 天', '30d': '近 30 天', month: '本月', last_month: '上月', custom: '自定义' };
+const KNOWN_RANGE_PRESETS = ['today', 'yesterday', '7d', '30d', 'month', 'last_month'];
 const STATUS_LABELS = { all: '全部', normal: '正常', inactive: '未活跃' };
-const FILTER_LABELS = { range: '时间维度', employee: '成员', token: 'API Key' };
+const FILTER_LABELS = { range: '时间维度', employee: '成员', token: 'API Key', 'export-members': '导出成员用量' };
 
 /* --------------------------------------------------------------------------
  * Module state (dashboard + standalone drawer)
@@ -107,6 +109,7 @@ const state = {
   lastUpdatedAt: 0,
   lastAttemptAt: 0,
   exporting: false,
+  exportingMembers: false,
   autoRefresh: true,
 
   // request handling
@@ -193,7 +196,17 @@ function presetDates(preset) {
     return { start: y, end: y };
   }
   if (preset === '7d') return { start: addDaysStr(today, -6), end: today };
-  if (preset === '14d') return { start: addDaysStr(today, -13), end: today };
+  if (preset === 'last_month') {
+    const p = parseDateParts(today);
+    if (p) {
+      // Previous calendar month: 1st through its last day (handles Jan -> Dec of prior year).
+      const prevLastMs = Date.UTC(p.y, p.m - 1, 0);
+      const d = new Date(prevLastMs);
+      const py = d.getUTCFullYear();
+      const pm = d.getUTCMonth() + 1;
+      return { start: `${py}-${pad2(pm)}-01`, end: `${py}-${pad2(pm)}-${pad2(d.getUTCDate())}` };
+    }
+  }
   if (preset === 'month') {
     const p = parseDateParts(today);
     return { start: `${p.y}-${pad2(p.m)}-01`, end: today };
@@ -916,6 +929,10 @@ function employeesCardHTML() {
           <span class="filter-pill-value">${escapeHtml(STATUS_LABELS[state.statusFilter] || '全部')}</span>
           ${icon('chevron-down', 14)}
         </button>
+        <button type="button" class="filter-pill filter-pill-sm emp-export-btn" id="emp-export-btn" data-action="export-members" aria-haspopup="dialog" aria-expanded="false" title="导出当前时间范围的成员用量（Excel 或 PNG）">
+          <span class="emp-export-ico" aria-hidden="true">${icon('download', 14)}</span>
+          <span class="export-label">导出</span>
+        </button>
         <a class="btn-link emp-all-link" href="#/employees">查看全部成员 ${icon('arrow-right', 14)}</a>
       </div>
     </div>
@@ -1106,6 +1123,7 @@ function employeesEmptyHTML(allCount, filteredCount) {
 
 function renderEmployeesTable() {
   if (!state.root) return;
+  updateMemberExportButton();
   const wrap = state.root.querySelector('#emp-table-wrap');
   const foot = state.root.querySelector('#emp-foot');
   if (!wrap || !foot) return;
@@ -1340,6 +1358,7 @@ function updateHeaderUI() {
     const iconWrap = exp.querySelector('.export-icon');
     if (iconWrap) iconWrap.innerHTML = state.exporting ? '<span class="spinner sm" aria-hidden="true"></span>' : icon('download', 16);
   }
+  updateMemberExportButton();
 }
 
 function renderContent({ animateChart = true, enter = false } = {}) {
@@ -1644,9 +1663,9 @@ function openRangePopover(trigger) {
     ['today', '今日', hint('today')],
     ['yesterday', '昨日', hint('yesterday')],
     ['7d', '近 7 天', hint('7d')],
-    ['14d', '近 14 天', hint('14d')],
     ['30d', '近 30 天', hint('30d')],
     ['month', '本月', hint('month')],
+    ['last_month', '上月', hint('last_month')],
   ];
   const optionsHtml = options.map(([value, label, note]) => popOptionHTML({ value, label, note, selected: state.preset === value })).join('')
     + popOptionHTML({ value: '__custom', label: '自定义', note: '选择开始与结束日期', selected: state.preset === 'custom' });
@@ -1886,7 +1905,7 @@ function syncStateFromData(data) {
     state.start = range.start;
     state.end = range.end;
   }
-  if (state.preset !== 'custom' && range.preset && ['today', 'yesterday', '7d', '14d', '30d', 'month'].includes(range.preset)) {
+  if (state.preset !== 'custom' && range.preset && KNOWN_RANGE_PRESETS.includes(range.preset)) {
     state.preset = range.preset;
   }
   // Drop selections that vanished from the filter metadata after a refresh.
@@ -2066,6 +2085,472 @@ function toggleAuto() {
   }
 }
 
+function updateMemberExportButton() {
+  if (!state.root) return;
+  const btn = state.root.querySelector('#emp-export-btn');
+  if (!btn) return;
+  btn.disabled = !!state.exportingMembers || state.loading || !state.data;
+  btn.classList.toggle('is-loading', !!state.exportingMembers);
+  btn.setAttribute('aria-busy', state.exportingMembers ? 'true' : 'false');
+  const label = btn.querySelector('.export-label');
+  if (label) label.textContent = state.exportingMembers ? '导出中…' : '导出';
+}
+
+/** Members with calls in the selected range, ordered by spend desc (ties: calls desc, id asc). */
+function memberExportDataset() {
+  const all = state.data && Array.isArray(state.data.employees) ? state.data.employees : [];
+  const rows = all.filter((emp) => Number(emp.period_calls) > 0).map((emp) => Object.assign({}, emp));
+  rows.sort((a, b) => {
+    const sa = Math.round((Number(a.period_spend) || 0) * 10000);
+    const sb = Math.round((Number(b.period_spend) || 0) * 10000);
+    if (sa !== sb) return sb - sa;
+    const ca = Number(a.period_calls) || 0;
+    const cb = Number(b.period_calls) || 0;
+    if (ca !== cb) return cb - ca;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+  let totalSpend = 0;
+  let totalCalls = 0;
+  let totalTokens = 0;
+  let weightedSuccess = 0;
+  rows.forEach((emp) => {
+    const s = Number(emp.period_spend) || 0;
+    const c = Number(emp.period_calls) || 0;
+    totalSpend += s;
+    totalCalls += c;
+    totalTokens += Number(emp.period_tokens) || 0;
+    if (emp.success_rate !== null && emp.success_rate !== undefined) weightedSuccess += (Number(emp.success_rate) || 0) / 100 * c;
+  });
+  totalSpend = Math.round(totalSpend * 10000) / 10000;
+  const overallRate = totalCalls > 0 ? Math.round((weightedSuccess / totalCalls * 100) * 100) / 100 : null;
+  return { rows, count: rows.length, totalSpend, totalCalls, totalTokens, overallRate };
+}
+
+function memberExportDateRange() {
+  const start = state.start || (state.data && state.data.range && state.data.range.start) || '';
+  const end = state.end || (state.data && state.data.range && state.data.range.end) || '';
+  return { start, end };
+}
+
+function memberExportFilename(ext, rangeOverride = null) {
+  const { start, end } = rangeOverride || memberExportDateRange();
+  return `成员用量-${start || 'all'}_${end || 'all'}.${ext}`;
+}
+
+function openMemberExportPopover(trigger) {
+  if (!trigger) return;
+  if (!state.data) {
+    toast('数据仍在加载，请稍候再试', 'info', { duration: 1800 });
+    return;
+  }
+  if (activePopover && activePopover.kind === 'export-members') {
+    closePopover(true);
+    return;
+  }
+  if (state.loading || state.refreshing) {
+    toast('数据正在刷新，请稍候再试', 'info', { duration: 1800 });
+    return;
+  }
+  const info = memberExportDataset();
+  const { start, end } = memberExportDateRange();
+  const days = daysInRange(start, end) || 0;
+  const notes = [];
+  if (state.employeeId != null || state.tokenId != null) notes.push('跟随顶部成员 / API Key 筛选');
+  if (state.search.trim() || state.statusFilter !== 'all') notes.push('不应用表格内的搜索与状态筛选');
+  const disabledAttr = info.count === 0 ? ' disabled' : '';
+  const html = `<div class="popover-head"><span class="popover-title">导出成员用量</span><span class="popover-hint">${escapeHtml(rangeLabel())}</span></div>
+    <div class="emp-export-meta">
+      <div class="emp-export-range">${escapeHtml(start)} 至 ${escapeHtml(end)}${days ? `（共 ${days} 天）` : ''}</div>
+      <div class="emp-export-desc">仅含有调用记录的成员，按花费金额从高到低排列</div>
+      ${notes.length ? `<div class="emp-export-note">${escapeHtml(notes.join('；'))}</div>` : ''}
+    </div>
+    ${info.count === 0 ? `<div class="emp-export-empty">${icon('info', 15)}<span>所选时间范围内没有成员调用记录，暂无可导出数据</span></div>` : ''}
+    <div class="pop-options" role="group" aria-label="导出格式">
+      <button type="button" class="pop-option emp-export-opt" data-export-format="xlsx"${disabledAttr}>
+        <span class="pop-option-icon" aria-hidden="true">${icon('list', 16)}</span>
+        <span class="pop-option-main">
+          <span class="pop-option-label">导出 Excel（.xlsx）</span>
+          <span class="pop-option-note">含占比与合计，可用 Excel / WPS 打开</span>
+        </span>
+      </button>
+      <button type="button" class="pop-option emp-export-opt" data-export-format="png"${disabledAttr}>
+        <span class="pop-option-icon" aria-hidden="true">${icon('overview', 16)}</span>
+        <span class="pop-option-main">
+          <span class="pop-option-label">导出图片（.png）</span>
+          <span class="pop-option-note">按消费排序的表格长图，适合直接转发</span>
+        </span>
+      </button>
+    </div>`;
+  showPopover({
+    kind: 'export-members',
+    trigger,
+    className: 'popover--export',
+    html,
+    onMount(pop, close) {
+      pop.querySelectorAll('[data-export-format]').forEach((btn) => {
+        btn.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (btn.disabled) return;
+          const fmt = btn.getAttribute('data-export-format');
+          close(false);
+          if (fmt === 'png') exportMembersPNG();
+          else exportMembersExcel();
+        });
+      });
+    },
+  });
+}
+
+async function exportMembersExcel() {
+  if (state.exportingMembers) return;
+  if (!state.data || state.loading) return;
+  const info = memberExportDataset();
+  if (!info.count) {
+    toast('当前时间范围内没有成员调用记录，暂无可导出数据', 'info');
+    return;
+  }
+  state.exportingMembers = true;
+  updateMemberExportButton();
+  try {
+    const qs = buildQuery(buildApiQuery());
+    const filename = await downloadFile(`/api/admin/dashboard/member-usage/export${qs ? '?' + qs : ''}`, memberExportFilename('xlsx'));
+    toast(`已开始下载 ${filename}（${info.count} 位成员）`, 'success');
+  } catch (error) {
+    if (error && error.name === 'AbortError') return;
+    toast(`导出失败：${(error && error.message) || '请稍后重试'}`, 'error');
+  } finally {
+    state.exportingMembers = false;
+    updateMemberExportButton();
+  }
+}
+
+function _canvasRoundRect(ctx, x, y, w, h, r) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function _canvasFitText(ctx, text, maxWidth) {
+  const s = String(text || '');
+  if (ctx.measureText(s).width <= maxWidth) return s;
+  // Operate on Unicode code points (never split an emoji surrogate pair) with binary search.
+  const chars = Array.from(s);
+  let lo = 1;
+  let hi = Math.max(1, chars.length - 1);
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(chars.slice(0, mid).join('') + '…').width <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return chars.slice(0, lo).join('') + '…';
+}
+
+const EXPORT_AVATAR_PALETTE = [
+  ['#EEF2FF', '#4338CA'], ['#ECFEFF', '#0E7490'], ['#ECFDF5', '#047857'],
+  ['#FFFBEB', '#B45309'], ['#FFF1F2', '#BE123C'], ['#F5F3FF', '#6D28D9'],
+  ['#F0F9FF', '#0369A1'], ['#FEF2F2', '#DC2626'],
+];
+
+/** Draw a self-contained high-DPI PNG report of member usage (spend desc, non-zero members only). */
+function drawMemberExportCanvas(info, rangeOverride = null) {
+  const W = 1200;
+  const cardX = 24;
+  const cardW = W - cardX * 2;
+  const L = 64;
+  const R = W - L;
+  const rowH = 64;
+  const headerTop = 168;
+  const headerH = 44;
+  const bodyTop = headerTop + headerH;
+  const sumH = 56;
+  const H = bodyTop + info.count * rowH + sumH + 68;
+  // Keep output sharp (2x) for normal tables while staying under browser canvas limits for very large N.
+  // Respect both maximum side length and total pixel budget (Safari ~16MP canvas area).
+  const scale = Math.max(0.5, Math.min(2, 15000 / Math.max(H, 1), Math.sqrt(14000000 / Math.max(W * H, 1))));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('当前浏览器不支持 Canvas 绘图');
+  const fontStack = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, -apple-system, "Segoe UI", sans-serif';
+  const font = (weight, size) => `${weight} ${size}px ${fontStack}`;
+
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#F4F6FA';
+  ctx.fillRect(0, 0, W, H);
+
+  // Card surface
+  ctx.save();
+  _canvasRoundRect(ctx, cardX, 24, cardW, H - 48, 16);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#E5E9F2';
+  ctx.stroke();
+  ctx.restore();
+
+  const { start, end } = rangeOverride || memberExportDateRange();
+  const days = daysInRange(start, end) || 0;
+  const brandName = (BRAND && BRAND.name) || 'MyAPI';
+  const nowText = formatDateTime(Date.now() / 1000);
+
+  // Brand badge + header
+  ctx.save();
+  _canvasRoundRect(ctx, L, 48, 36, 36, 10);
+  ctx.fillStyle = '#2563EB';
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  [7, 11, 7].forEach((barW, i) => {
+    const bx = L + 7 + i * 9;
+    const bh = i === 0 ? 12 : (i === 1 ? 20 : 15);
+    _canvasRoundRect(ctx, bx, 48 + (36 - bh) / 2, 5, bh, 2);
+    ctx.fill();
+  });
+  ctx.fillStyle = '#64748B';
+  ctx.font = font(600, 14);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(brandName, L + 46, 72);
+  const bw = ctx.measureText(brandName).width;
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = font(400, 13);
+  ctx.fillText('  ·  数据总览', L + 46 + bw, 72);
+
+  ctx.textAlign = 'right';
+  ctx.font = font(400, 13);
+  ctx.fillStyle = '#94A3B8';
+  ctx.fillText(`导出时间：${nowText}`, R, 66);
+  ctx.font = font(600, 13);
+  ctx.fillStyle = '#2563EB';
+  ctx.fillText(`共 ${info.count} 位有记录成员`, R, 94);
+
+  ctx.textAlign = 'left';
+  ctx.font = font(700, 28);
+  ctx.fillStyle = '#0F172A';
+  ctx.fillText('成员用量排行', L, 120);
+  ctx.font = font(400, 14);
+  ctx.fillStyle = '#64748B';
+  ctx.fillText(`时间范围：${start} 至 ${end}${days ? `（共 ${days} 天）` : ''} · 按花费金额从高到低排列`, L, 146);
+  ctx.restore();
+
+  // Column header band
+  ctx.save();
+  ctx.fillStyle = '#F1F5F9';
+  _canvasRoundRect(ctx, L - 12, headerTop, (R - L) + 24, headerH, 8);
+  ctx.fill();
+  ctx.font = font(600, 13);
+  ctx.fillStyle = '#475569';
+  ctx.textBaseline = 'alphabetic';
+  const headY = headerTop + 27;
+  const cols = [
+    { title: '排名', x: 88, align: 'center' },
+    { title: '成员', x: 166, align: 'left' },
+    { title: '消费金额', x: 548, align: 'right' },
+    { title: '占比', x: 668, align: 'right' },
+    { title: '调用次数', x: 808, align: 'right' },
+    { title: 'Tokens', x: 968, align: 'right' },
+    { title: '成功率', x: 1112, align: 'right' },
+  ];
+  cols.forEach((c) => {
+    ctx.textAlign = c.align;
+    ctx.fillText(c.title, c.x, headY);
+  });
+  ctx.restore();
+
+  // Data rows
+  info.rows.forEach((emp, i) => {
+    const top = bodyTop + i * rowH;
+    const mid = top + rowH / 2;
+    ctx.save();
+    if (i % 2 === 1) {
+      ctx.fillStyle = '#FAFBFD';
+      ctx.fillRect(L - 12, top, (R - L) + 24, rowH);
+    }
+    ctx.strokeStyle = '#EEF2F7';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(L - 12, top + rowH);
+    ctx.lineTo(R + 12, top + rowH);
+    ctx.stroke();
+
+    // Rank (top 3 badges)
+    if (i < 3) {
+      const badgeBg = i === 0 ? '#2563EB' : (i === 1 ? '#E0E7FF' : '#FEF3C7');
+      const badgeFg = i === 0 ? '#FFFFFF' : (i === 1 ? '#3730A3' : '#92400E');
+      ctx.fillStyle = badgeBg;
+      _canvasRoundRect(ctx, 88 - 13, mid - 13, 26, 26, 8);
+      ctx.fill();
+      ctx.fillStyle = badgeFg;
+      ctx.font = font(700, 14);
+    } else {
+      ctx.fillStyle = '#64748B';
+      ctx.font = font(500, 14);
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), 88, mid + 0.5);
+
+    // Avatar + member name / username
+    const pal = EXPORT_AVATAR_PALETTE[Math.abs(Number(emp.id) || 0) % EXPORT_AVATAR_PALETTE.length];
+    ctx.fillStyle = pal[0];
+    ctx.beginPath();
+    ctx.arc(132, mid, 17, 0, Math.PI * 2);
+    ctx.fill();
+    const name = emp.display_name || emp.username || `成员 #${emp.id}`;
+    const chars = Array.from(name);
+    const initials = chars.length >= 2 ? chars.slice(0, 2).join('') : (chars[0] || '?');
+    ctx.fillStyle = pal[1];
+    ctx.font = font(600, initials.length > 1 ? 11 : 14);
+    ctx.textAlign = 'center';
+    ctx.fillText(initials, 132, mid + 0.5);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#0F172A';
+    ctx.font = font(600, 15);
+    ctx.fillText(_canvasFitText(ctx, name, 232), 162, mid - 8);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = font(400, 12);
+    ctx.fillText(_canvasFitText(ctx, `@${emp.username || ''}`, 232), 162, mid + 13);
+
+    // Numbers
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#0F172A';
+    ctx.font = font(700, 16);
+    ctx.fillText(formatMoney(emp.period_spend, 2), 548, mid + 5);
+
+    const share = emp.export_share_pct != null
+      ? Number(emp.export_share_pct)
+      : (info.totalSpend > 0 ? (Number(emp.period_spend) || 0) / info.totalSpend * 100 : null);
+    ctx.fillStyle = '#475569';
+    ctx.font = font(400, 14);
+    ctx.fillText(share === null ? '—' : formatPercent(share, 1), 668, mid + 5);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = font(400, 14);
+    ctx.fillText(formatNumber(emp.period_calls), 808, mid + 5);
+    ctx.fillText(formatTokens(emp.period_tokens), 968, mid + 5);
+
+    const rate = emp.success_rate === null || emp.success_rate === undefined ? null : Number(emp.success_rate);
+    ctx.fillStyle = rate === null ? '#94A3B8' : (rate < 90 ? '#DC2626' : (rate < 97 ? '#B45309' : '#15803D'));
+    ctx.fillText(rate === null ? '—' : formatPercent(rate, 1), 1112, mid + 5);
+    ctx.restore();
+  });
+
+  // Summary row
+  const sumY = bodyTop + info.count * rowH;
+  ctx.save();
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(L - 12, sumY, (R - L) + 24, sumH);
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(L - 12, sumY, (R - L) + 24, 2);
+  const sumTextY = sumY + 33;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#0F172A';
+  ctx.font = font(600, 15);
+  ctx.fillText(`合计（${info.count} 人）`, L, sumTextY);
+  ctx.textAlign = 'right';
+  ctx.font = font(700, 16);
+  ctx.fillText(formatMoney(info.totalSpend, 2), 548, sumTextY);
+  ctx.font = font(600, 14);
+  ctx.fillStyle = '#475569';
+  ctx.fillText(formatPercent((info.totalShare != null ? info.totalShare : (info.totalSpend > 0 ? 1 : 0)) * 100, 1), 668, sumTextY);
+  ctx.fillStyle = '#0F172A';
+  ctx.fillText(formatNumber(info.totalCalls), 808, sumTextY);
+  ctx.fillText(formatTokens(info.totalTokens), 968, sumTextY);
+  ctx.fillText(info.overallRate === null ? '—' : formatPercent(info.overallRate, 1), 1112, sumTextY);
+
+  // Footer note
+  const footY = sumY + sumH + 38;
+  ctx.textAlign = 'left';
+  ctx.font = font(400, 12.5);
+  ctx.fillStyle = '#94A3B8';
+  ctx.fillText('仅统计所选时间范围内有调用记录的成员，已排除无调用记录成员', L, footY);
+  ctx.textAlign = 'right';
+  ctx.fillText(brandName, R, footY);
+  ctx.restore();
+
+  return canvas;
+}
+
+async function exportMembersPNG() {
+  if (state.exportingMembers) return;
+  if (!state.data || state.loading) return;
+  state.exportingMembers = true;
+  updateMemberExportButton();
+  try {
+    // Fetch from the same server dataset used to build the .xlsx so PNG and Excel
+    // always share row order, exact numbers, shares and summary (and reflect the latest logs).
+    const qs = buildQuery(Object.assign({}, buildApiQuery(), { format: 'json' }));
+    const data = await api(`/api/admin/dashboard/member-usage/export${qs ? '?' + qs : ''}`);
+    const rowsIn = data && Array.isArray(data.rows) ? data.rows : [];
+    if (!rowsIn.length) {
+      toast('当前时间范围内没有成员调用记录，未生成图片', 'info');
+      return;
+    }
+    const s = (data && data.summary) || {};
+    const info = {
+      rows: rowsIn.map((r) => ({
+        id: r.id,
+        display_name: r.display_name || r.username || '',
+        username: r.username || '',
+        period_spend: Number(r.spend) || 0,
+        period_calls: Number(r.calls) || 0,
+        period_tokens: Number(r.tokens) || 0,
+        export_share_pct: (Number(r.share) || 0) * 100,
+        success_rate: (r.success_rate === null || r.success_rate === undefined) ? null : Number(r.success_rate) * 100,
+      })),
+      count: rowsIn.length,
+      totalSpend: Number(s.spend) || 0,
+      totalCalls: Number(s.calls) || 0,
+      totalTokens: Number(s.tokens) || 0,
+      overallRate: (s.success_rate === null || s.success_rate === undefined) ? null : Number(s.success_rate) * 100,
+      totalShare: Number(s.share) || 0,
+    };
+    const rangeInfo = (data && data.range && data.range.start && data.range.end)
+      ? { start: data.range.start, end: data.range.end }
+      : memberExportDateRange();
+    const canvas = drawMemberExportCanvas(info, rangeInfo);
+    const blob = await new Promise((resolve, reject) => {
+      try {
+        canvas.toBlob((b) => { if (b) resolve(b); else reject(new Error('图片生成失败')); }, 'image/png');
+      } catch (err) {
+        reject(err);
+      }
+    });
+    const name = memberExportFilename('png', rangeInfo);
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = name;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+    toast(`已开始下载 ${name}（${rowsIn.length} 位成员）`, 'success');
+  } catch (error) {
+    if (error && error.name === 'AbortError') return;
+    toast(`导出图片失败：${(error && error.message) || '请稍后重试'}`, 'error');
+  } finally {
+    state.exportingMembers = false;
+    updateMemberExportButton();
+  }
+}
+
 async function exportCSV() {
   if (state.exporting || state.loading || !state.data) return;
   state.exporting = true;
@@ -2187,6 +2672,7 @@ function onRootClick(event) {
   switch (action) {
     case 'refresh': manualRefresh(); break;
     case 'export': exportCSV(); break;
+    case 'export-members': openMemberExportPopover(actionEl); break;
     case 'toggle-auto': toggleAuto(); break;
     case 'reset-filters': resetFilters(); break;
     case 'retry-load': load('filter'); break;
@@ -2804,6 +3290,7 @@ export async function render(container, ctx) {
   state.lastUpdatedAt = 0;
   state.lastAttemptAt = 0;
   state.exporting = false;
+  state.exportingMembers = false;
   state.autoRefresh = readAutoPref();
   state.loadSeq = 0;
   if (state.loadAbort) { try { state.loadAbort.abort(); } catch { /* noop */ } state.loadAbort = null; }
